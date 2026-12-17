@@ -1,0 +1,1 @@
+{ "name": "Toko Online", "domain": "toko.test", "server": "nginx", "stack": "PHP · Nginx", "db": "toko" }

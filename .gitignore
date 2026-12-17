@@ -1,0 +1,20 @@
+# Binary service portable (diunduh saat setup, jangan di-commit)
+bin/
+# Data runtime: database, sertifikat + KUNCI PRIVAT CA, backup .sql, hosts-backup
+data/
+# Log + pid/socket runtime
+logs/
+run/
+# Config hasil generate (berisi path absolut mesin lokal)
+config/
+# Bukti/mockup lokal
+fase1-backup/
+fase1-proof/
+fase2-proof/
+node_modules/
+*.key
+*.pem
+*.sql
+*.log
+hosts-backup.txt
+.env

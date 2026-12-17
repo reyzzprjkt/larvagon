@@ -1,0 +1,1 @@
+{ "name": "Blog Pribadi", "domain": "blog.test", "server": "apache", "stack": "PHP · Apache", "db": "blog" }

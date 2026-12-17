@@ -1,0 +1,24 @@
+{
+  "ports": {
+    "ui": 3790,
+    "nginx": 8081,
+    "apache": 8080,
+    "mariadb": 3306,
+    "nginxHttps": 8443,
+    "apacheHttps": 8444
+  },
+  "versions": {
+    "nginx": "1.26.3",
+    "apache": "2.4.72",
+    "php": "8.4.29",
+    "mariadb": "11.8.9"
+  },
+  "sizes": {
+    "nginx": "\u00b10,6 MB",
+    "apache": "\u00b11,4 MB",
+    "php": "\u00b11,9 MB",
+    "mariadb": "\u00b114 MB"
+  },
+  "downloadMB": 28,
+  "binaryMB": 227
+}

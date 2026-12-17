@@ -1,0 +1,246 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Larvagon</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Inter,system-ui,sans-serif;background:#f4f8f5;color:#16241b}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+.side{background:#0e2417;color:#cfe3d5;padding:20px 14px;display:flex;flex-direction:column}
+.logo{display:flex;gap:11px;align-items:center;padding:2px 8px 18px}
+.mark{width:44px;height:44px;border-radius:13px;overflow:hidden;flex:none}.mark img{width:100%;height:100%;display:block}
+.logo b{font-size:19px;color:#fff;display:block}.logo span{font-size:11px;color:#8fb89c;font-weight:600}
+.nav{display:flex;flex-direction:column;gap:3px}
+.nav a{display:flex;gap:11px;padding:10px 12px;border-radius:11px;font-size:13.5px;font-weight:650;color:#b9d2c0;cursor:pointer;text-decoration:none}
+.nav a.on{background:#1d3a28;color:#fff}
+.sidefoot{margin-top:auto;background:#16301f;border:1px solid #21452d;border-radius:14px;padding:13px;font-size:12px;line-height:1.55;color:#a9c8b2}
+.sidefoot b{color:#fff}
+.main{padding:24px 28px}
+.head{display:flex;align-items:flex-start;gap:16px;margin-bottom:18px}
+.head h1{font-size:25px;letter-spacing:-.6px}.head p{font-size:13px;color:#687c6e;margin-top:3px;font-weight:550}
+.sp{flex:1}
+.btn{border:0;background:#16a34a;color:#fff;font-weight:800;font-size:13.5px;border-radius:12px;padding:11px 18px;cursor:pointer}
+.btn.red{background:#fff;color:#c2410c;border:1.5px solid #f3d5c3}
+.btn:disabled{opacity:.5}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:15px}
+.stat{background:#fff;border:1px solid #e0eae2;border-radius:16px;padding:14px 16px}
+.stat span{font-size:11.5px;color:#7a8f80;font-weight:750;text-transform:uppercase;letter-spacing:.4px}
+.stat b{display:block;font-size:24px;margin:3px 0 1px}.stat small{font-size:12px;color:#7a8f80;font-weight:600}
+.grid{display:grid;grid-template-columns:1.9fr 1fr;gap:15px}
+.card{background:#fff;border:1px solid #e0eae2;border-radius:18px;padding:18px;margin-bottom:15px}
+.card h2{font-size:15px}.card .sub{font-size:12.5px;color:#7a8f80;margin:2px 0 8px;font-weight:550}
+.svc{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-top:10px}
+.s{border:1px solid #e6efe8;border-radius:14px;padding:13px 14px;background:#fbfdfb}
+.s .top{display:flex;align-items:center;gap:9px}
+.ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:900;font-size:13px;color:#fff;flex:none}
+.s b{font-size:14px;flex:1}.s small{display:block;color:#7a8f80;font-size:11.5px;font-weight:600;margin-top:1px}
+.pill{font-size:11px;font-weight:800;border-radius:999px;padding:3px 10px;background:#e7f7ec;color:#15803d;white-space:nowrap}
+.pill.off{background:#eef2ef;color:#7a8f80}
+.toggle{width:44px;height:25px;border-radius:999px;background:#c9d8cd;position:relative;flex:none;cursor:pointer;border:0}
+.toggle:after{content:'';position:absolute;left:3px;top:3px;width:19px;height:19px;border-radius:50%;background:#fff;transition:.15s}
+.toggle.on{background:#16a34a}.toggle.on:after{left:22px}
+.row{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #edf3ee;font-size:13.5px}
+.row:last-child{border:0}.row b{flex:1;line-height:1.35}.row small{display:block;color:#7a8f80;font-size:12px;font-weight:600}
+.mini{border:1.5px solid #d7e5da;background:#fff;border-radius:9px;padding:6px 12px;font-weight:800;font-size:12px;color:#31503d;cursor:pointer;text-decoration:none}
+.mini.green{background:#16a34a;color:#fff;border-color:#16a34a}
+.log{background:#0e2417;border-radius:14px;padding:14px 16px;font-family:Consolas,monospace;font-size:12px;line-height:1.75;color:#b7d8bf;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:#7a8f80;padding:8px 10px;border-bottom:1px solid #e6efe8}
+td{padding:12px 10px;border-bottom:1px solid #edf3ee}td b{display:block}td small{color:#7a8f80;font-weight:600;font-size:12px}
+.note{background:#f2fbf4;border:1px solid #cdeeda;border-radius:14px;padding:13px 16px;font-size:13px;line-height:1.6;color:#31503d}
+.err{color:#c2410c;font-size:12px;font-weight:700;margin-top:6px}
+.page{display:none}.page.on{display:block}
+.tpl{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.t{background:#fff;border:1.5px solid #e0eae2;border-radius:16px;padding:16px}
+.t .ic{width:40px;height:40px;border-radius:12px;font-size:15px;margin-bottom:10px}
+.t b{font-size:14.5px;display:block}.t p{font-size:12px;color:#7a8f80;line-height:1.55;margin-top:3px;font-weight:550}
+</style></head><body>
+<div class="app">
+<aside class="side">
+<div class="logo"><div class="mark"><img src="/logo.png"></div><div><b>Larvagon</b><span>Masih larva, udah ngebut.</span></div></div>
+<nav class="nav" id="nav">
+<a data-p="dashboard" class="on">▦ Dashboard</a>
+<a data-p="project">▤ Project</a>
+<a data-p="service">⚙ Service</a>
+<a data-p="database">⛁ Database</a>
+<a data-p="log">☰ Log</a>
+<a data-p="pengaturan">⚒ Pengaturan</a>
+</nav>
+<div class="sidefoot"><b>Portable, satu folder</b><br>www · bin · data · logs<br>Windows &amp; Linux turunan Debian.<br>Fase 2 — hosts, HTTPS, database.</div>
+</aside>
+<main class="main">
+<div class="head"><div><h1 id="title">Dashboard</h1><p id="subtitle">Semua server lokalmu, nyala dalam sekali klik.</p></div><div class="sp"></div>
+<button class="btn red" id="stopAll">Stop All</button><button class="btn" id="startAll">▶ Start All</button></div>
+
+<section class="page on" id="page-dashboard">
+<div class="stats" id="stats"></div>
+<div class="grid"><div>
+<div class="card"><h2>Service</h2><p class="sub">Apache dan Nginx dua-duanya siap sejak awal — pilih per project.</p><div class="svc" id="svcCards"></div></div>
+<div class="card"><h2>Project</h2><p class="sub" id="projSub">Folder di www/ dengan domain .test.</p><div id="projRows"></div></div>
+</div><div>
+<div class="card"><h2>Log terakhir</h2><p class="sub">Semua service, satu tempat.</p><div class="log" id="logBox"></div></div>
+<div class="note">Status di halaman ini <b>nyata</b>: dibaca dari proses yang hidup dan port yang menjawab, bukan data contoh.</div>
+</div></div>
+</section>
+
+<section class="page" id="page-project">
+<div class="tpl" id="projCards"></div>
+<div class="note" style="margin-top:15px"><b>Folder = project.</b> Taruh folder di <b>www/</b> dengan file <b>larvagon.json</b> (nama, domain, server nginx/apache), lalu Start All — config vhost digenerate otomatis.</div>
+</section>
+
+<section class="page" id="page-service">
+<div class="card"><h2>Service terpasang</h2><p class="sub">Binary portable di folder bin/ — diunduh sekali saat setup, bukan dibundel di installer.</p>
+<table><tr><th>Service</th><th>Port</th><th>Ukuran unduhan</th><th>Status</th><th></th></tr><tbody id="svcTable"></tbody></table></div>
+<div class="note" id="svcNote"></div>
+</section>
+
+<section class="page" id="page-log">
+<div class="card"><h2>Log gabungan</h2><p class="sub">Dari core Larvagon dan semua service.</p><div class="log" id="logFull" style="max-height:560px"></div></div>
+</section>
+<section class="page" id="page-database">
+<div class="stats" id="dbStats"></div>
+<div class="card"><h2>Database project</h2><p class="sub">Data nyata dari MariaDB Larvagon. Klik database buat lihat tabelnya.</p>
+<table><tr><th>Database</th><th>Tabel</th><th>Ukuran</th><th></th></tr><tbody id="dbTable"></tbody></table>
+<div class="err" id="dbErr"></div></div>
+<div class="card" id="dbDetail" style="display:none"><h2 id="dbDetailTitle">Tabel</h2><p class="sub">Klik tabel buat lihat isinya (50 baris per halaman).</p>
+<div id="dbTables"></div><div id="dbRows" style="margin-top:12px;overflow:auto"></div></div>
+<div class="card"><h2>Query SQL</h2><p class="sub">Hanya SELECT / SHOW / DESCRIBE / EXPLAIN — query ubah/hapus data ditolak demi keamanan.</p>
+<textarea id="sqlBox" rows="3" style="width:100%;border:1.5px solid #d7e5da;border-radius:11px;padding:11px 13px;font-family:Consolas,monospace;font-size:13px">SELECT * FROM toko.pesan;</textarea>
+<div style="margin-top:10px"><button class="btn" id="sqlRun">Jalankan Query</button></div>
+<div class="err" id="sqlErr"></div><div id="sqlResult" style="margin-top:12px;overflow:auto"></div></div>
+</section>
+
+<section class="page" id="page-pengaturan">
+<div class="grid"><div>
+<div class="card"><h2>Domain &amp; HTTPS lokal</h2><p class="sub">Fase 2 Larvagon.</p>
+<div class="row"><b>Domain .test otomatis<small id="hostsDesc">Sinkronisasi blok Larvagon di file hosts (butuh izin admin sekali di komputer user).</small></b>
+<button class="toggle" id="hostsToggle" title="Sinkronisasi hosts"></button></div>
+<div class="row"><b>HTTPS lokal<small id="httpsDesc">Sertifikat per project dari CA lokal Larvagon.</small></b>
+<button class="toggle" id="httpsToggle" title="HTTPS lokal"></button></div>
+<div class="row"><b>Sertifikat CA Larvagon<small>Unduh lalu pasang ke trust store biar browser percaya https://namaproject.test</small></b>
+<a class="mini green" href="/api/ca.crt">Unduh CA</a></div>
+<div class="err" id="setErr"></div></div>
+</div><div>
+<div class="card"><h2>Port</h2><p class="sub">Diatur di larvagon.json.</p><div id="portRows"></div></div>
+<div class="note">Di lab ini sudo tanpa password jadi sinkronisasi hosts langsung jalan. Di Windows/Debian user nanti, Larvagon akan minta izin admin sekali saat fitur ini dinyalakan.</div>
+</div></div>
+</section>
+</main></div>
+<script>
+const ICON={nginx:['N','#009639'],apache:['A','#d22128'],php:['php','#777bb4'],mariadb:['M','#003545']};
+let S=null, busy=false;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+document.querySelectorAll('#nav a').forEach(a=>a.onclick=()=>{
+  document.querySelectorAll('#nav a').forEach(x=>x.classList.toggle('on',x===a));
+  document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id==='page-'+a.dataset.p));
+  $('title').textContent=a.textContent.replace(/^\S+\s/,'');
+  $('subtitle').textContent={dashboard:'Semua server lokalmu, nyala dalam sekali klik.',
+    project:'Semua project di folder www/, masing-masing dengan domain dan stack sendiri.',
+    service:'Pasang, ganti versi, dan nyalakan hanya yang kamu pakai.',
+    database:'Database semua project, backup satu klik, dan editor tabel ringan.',
+    log:'Log semua service dalam satu tempat.',
+    pengaturan:'Atur domain .test, HTTPS lokal, dan port Larvagon.'}[a.dataset.p];
+  if(a.dataset.p==='database') loadDatabases();
+});
+async function act(path){ if(busy)return; busy=true; document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{ await fetch(path,{method:'POST'}); }catch(e){} busy=false; await refresh();
+  document.querySelectorAll('button').forEach(b=>b.disabled=false); }
+$('startAll').onclick=()=>act('/api/start-all');
+$('stopAll').onclick=()=>act('/api/stop-all');
+window.toggleSvc=n=>act('/api/'+(S.services[n].running?'stop':'start')+'/'+n);
+window.showFolder=f=>alert('Folder project: www/'+f);
+async function refresh(){
+  try{ S=await (await fetch('/api/status')).json(); }catch(e){ return; }
+  const svcs=Object.entries(S.services);
+  const running=svcs.filter(([,s])=>s.running).length;
+  $('stats').innerHTML=
+   `<div class="stat"><span>Service berjalan</span><b>${running}</b><small>dari ${svcs.length} terpasang</small></div>
+    <div class="stat"><span>Project</span><b>${S.projects.length}</b><small>di folder www/</small></div>
+    <div class="stat"><span>RAM core Larvagon</span><b>${S.ramMB} MB</b><small>proses pengelola saja</small></div>
+    <div class="stat"><span>Unduhan binary</span><b>${S.downloadMB} MB</b><small>terpasang ${S.binaryMB} MB di bin/</small></div>`;
+  $('svcCards').innerHTML=svcs.map(([n,s])=>`
+   <div class="s"><div class="top"><div class="ic" style="background:${ICON[n][1]}">${ICON[n][0]}</div>
+   <b>${esc(s.label)} ${esc(s.version)}<small>${s.port?'Port '+s.port:'Socket php-fpm'}${s.pid?' · PID '+s.pid:''}</small></b>
+   <span class="pill ${s.running?'':'off'}">${s.running?'Berjalan':'Mati'}</span>
+   <button class="toggle ${s.running?'on':''}" onclick="toggleSvc('${n}')" title="Nyalakan/matikan ${esc(s.label)}"></button></div>
+   ${s.error?`<div class="err">${esc(s.error)}</div>`:''}</div>`).join('');
+  const portOf=p=>p.server==='apache'?S.ports.apache:S.ports.nginx;
+  $('projSub').textContent='Folder di www/ — domain .test '+(S.hosts.enabled?'terdaftar di file hosts ('+S.hosts.registered.join(', ')+')':'belum disinkronkan ke hosts')+(S.https.enabled?', HTTPS lokal aktif.':', HTTPS lokal mati.');
+  $('projRows').innerHTML=S.projects.map(p=>`
+   <div class="row"><b>${esc(p.name)}<small>${esc(p.httpsUrl||p.httpUrl)} · ${esc(p.stack)} · ${esc(p.server)}</small></b>
+   <span class="pill ${p.https?'':'off'}">${p.https?'HTTPS':'HTTP'}</span>
+   <button class="mini" onclick="showFolder('${esc(p.folder)}')">Folder</button>
+   <a class="mini green" href="/preview/${esc(p.folder)}" target="_blank">Buka</a></div>`).join('');
+  $('projCards').innerHTML=S.projects.map(p=>`
+   <div class="t"><div class="ic" style="background:${p.server==='apache'?'#d22128':'#009639'}">${p.server==='apache'?'A':'N'}</div>
+   <b>${esc(p.name)}</b><p>${esc(p.httpsUrl||p.httpUrl)}<br>${esc(p.stack)} · ${esc(p.server)}${p.db?' · database '+esc(p.db):''}</p>
+   <div style="margin-top:13px;display:flex;gap:7px"><a class="mini green" href="/preview/${esc(p.folder)}" target="_blank">Buka</a>
+   <button class="mini" onclick="showFolder('${esc(p.folder)}')">Folder</button></div></div>`).join('');
+  $('svcTable').innerHTML=svcs.map(([n,s])=>`
+   <tr><td><b>${esc(s.label)} ${esc(s.version)}</b><small>portable di bin/apt-root</small></td>
+   <td>${s.port||'socket'}</td><td>${esc(s.size)}</td>
+   <td><span class="pill ${s.running?'':'off'}">${s.running?'Berjalan':'Mati'}</span>${s.error?`<div class="err">${esc(s.error)}</div>`:''}</td>
+   <td style="text-align:right"><button class="mini ${s.running?'':'green'}" onclick="toggleSvc('${n}')">${s.running?'Matikan':'Nyalakan'}</button></td></tr>`).join('');
+  $('svcNote').innerHTML=`Total unduhan semua binary <b>${S.downloadMB} MB</b> (terpasang ${S.binaryMB} MB) — jauh di bawah installer bundel ratusan MB. Service yang mati tidak makan RAM.`;
+  $('hostsToggle').classList.toggle('on',!!S.settings.hostsSync);
+  $('httpsToggle').classList.toggle('on',!!S.settings.https);
+  $('hostsDesc').textContent=S.hosts.enabled
+    ? 'Aktif — terdaftar di hosts: '+(S.hosts.registered.join(', ')||'(belum ada)')
+    : 'Mati — blok Larvagon dihapus dari file hosts.';
+  $('httpsDesc').textContent=S.https.enabled
+    ? `Aktif — Nginx https port ${S.https.nginxPort}, Apache https port ${S.https.apachePort}, CA ${S.https.caExists?'siap diunduh':'belum dibuat'}.`
+    : 'Mati — project hanya HTTP.';
+  $('portRows').innerHTML=[['UI Larvagon',S.ports.ui],['Nginx HTTP',S.ports.nginx],['Nginx HTTPS',S.ports.nginxHttps],
+    ['Apache HTTP',S.ports.apache],['Apache HTTPS',S.ports.apacheHttps],['MariaDB',S.ports.mariadb]]
+    .map(([n,v])=>`<div class="row"><b>${n}</b><span class="pill">${v}</span></div>`).join('');
+  const logs=S.logs.join('\n')||'(belum ada log)';
+  $('logBox').textContent=logs; $('logFull').textContent=logs;
+  $('logBox').scrollTop=1e9; $('logFull').scrollTop=1e9;
+}
+async function postJson(path,body){ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}); return r.json(); }
+$('hostsToggle').onclick=async()=>{ $('setErr').textContent=''; const r=await postJson('/api/settings/hosts',{on:!S.settings.hostsSync});
+  if(!r.ok) $('setErr').textContent=r.msg; await refresh(); };
+$('httpsToggle').onclick=async()=>{ $('setErr').textContent=''; const r=await postJson('/api/settings/https',{on:!S.settings.https});
+  if(!r.ok) $('setErr').textContent=r.msg; await refresh(); };
+function resultTable(cols,rows){ if(!cols.length) return '<p class="sub">(tidak ada hasil)</p>';
+  return '<table><tr>'+cols.map(c=>`<th>${esc(c)}</th>`).join('')+'</tr>'+
+    rows.map(r=>'<tr>'+r.map(v=>`<td>${v===null?'<i>NULL</i>':esc(v)}</td>`).join('')+'</tr>').join('')+'</table>'; }
+let curDb=null;
+window.loadDatabases=async()=>{ $('dbErr').textContent='';
+  try{ const d=await (await fetch('/api/db/databases')).json();
+    if(d.msg) throw new Error(d.msg);
+    const proj=d.databases.filter(x=>!x.system);
+    $('dbStats').innerHTML=
+     `<div class="stat"><span>Database project</span><b>${proj.length}</b><small>MariaDB port ${S?S.ports.mariadb:3306}</small></div>
+      <div class="stat"><span>Total ukuran</span><b>${proj.reduce((a,x)=>a+x.sizeMB,0).toFixed(2)} MB</b><small>semua database project</small></div>
+      <div class="stat"><span>Backup</span><b>1 klik</b><small>tersimpan di data/backup/</small></div>
+      <div class="stat"><span>Koneksi</span><b>127.0.0.1</b><small>user root lokal</small></div>`;
+    $('dbTable').innerHTML=d.databases.map(x=>`
+     <tr><td><b>${esc(x.name)}</b><small>${x.system?'database sistem MariaDB':'database project'}</small></td>
+     <td>${x.tables} tabel</td><td>${x.sizeMB} MB</td>
+     <td style="text-align:right"><button class="mini" onclick="backupDb('${esc(x.name)}')">Backup</button>
+     <button class="mini green" onclick="openDb('${esc(x.name)}')">Buka Tabel</button></td></tr>`).join('');
+  }catch(e){ $('dbErr').textContent='Gagal membaca database (MariaDB menyala?): '+e.message; } };
+window.backupDb=async db=>{ const r=await postJson('/api/db/backup',{db});
+  alert(r.ok?('Backup tersimpan: '+r.file+' ('+r.bytes+' byte)'):('Backup gagal: '+r.msg)); };
+window.openDb=async db=>{ curDb=db; $('dbDetail').style.display='block';
+  $('dbDetailTitle').textContent='Tabel di database '+db; $('dbRows').innerHTML='';
+  const d=await (await fetch('/api/db/tables?db='+encodeURIComponent(db))).json();
+  $('dbTables').innerHTML=(d.tables||[]).map(t=>
+   `<div class="row"><b>${esc(t.name)}<small>±${t.rows} baris · ${t.sizeKB} KB</small></b>
+    <button class="mini green" onclick="openTable('${esc(t.name)}',0)">Lihat Isi</button></div>`).join('')||'<p class="sub">Tidak ada tabel.</p>';
+  const first=(d.tables||[])[0]; if(first) openTable(first.name,0); };
+window.openTable=async(table,page)=>{ const d=await (await fetch(`/api/db/rows?db=${encodeURIComponent(curDb)}&table=${encodeURIComponent(table)}&page=${page}`)).json();
+  if(d.msg){ $('dbRows').innerHTML='<div class="err">'+esc(d.msg)+'</div>'; return; }
+  const pages=Math.max(1,Math.ceil(d.total/d.pageSize));
+  $('dbRows').innerHTML=`<p class="sub"><b>${esc(curDb)}.${esc(table)}</b> — ${d.total} baris, halaman ${page+1}/${pages}</p>`+
+    resultTable(d.columns,d.rows)+
+    `<div style="margin-top:10px;display:flex;gap:7px">
+     <button class="mini" ${page<=0?'disabled':''} onclick="openTable('${esc(table)}',${page-1})">← Sebelumnya</button>
+     <button class="mini" ${page+1>=pages?'disabled':''} onclick="openTable('${esc(table)}',${page+1})">Berikutnya →</button></div>`; };
+$('sqlRun').onclick=async()=>{ $('sqlErr').textContent=''; $('sqlResult').innerHTML='';
+  const r=await postJson('/api/db/query',{sql:$('sqlBox').value});
+  if(!r.ok){ $('sqlErr').textContent=r.msg; return; }
+  $('sqlResult').innerHTML=resultTable(r.columns,r.rows); };
+const hp=location.hash.replace('#','');
+if(hp){const a=document.querySelector(`#nav a[data-p="${hp}"]`); if(a) a.click();}
+refresh(); setInterval(()=>{ if(!busy) refresh(); },2500);
+</script></body></html>
