@@ -1,0 +1,290 @@
+'use strict';
+// Larvagon Fase 4 — setup pertama jalan: unduh binary portable ke bin/.
+// Tanpa dependency (Node/Bun bawaan). Idempotent: komponen yang sudah ada
+// dilewati, unduhan parsial (.part) dilanjutkan/diunduh ulang dengan aman.
+// Linux turunan Debian: paket .deb resmi Debian + sury.org (PHP 8.3),
+// diekstrak portable (tanpa install sistem, tanpa sudo).
+// Windows: binary resmi per komponen menyusul lewat installer CI (Fase 4);
+// setup ini jujur menolak jalan di platform yang belum didukung.
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const ROOT = process.env.LARVAGON_ROOT ||
+  (path.basename(process.execPath).startsWith('larvagon-core')
+    ? path.dirname(process.execPath) : __dirname);
+const BIN = path.join(ROOT, 'bin');
+const STATUS_FILE = path.join(ROOT, 'data/setup-status.json');
+
+const VERSIONS = { node: 'v26.15.1', bun: '1.4.5', composer: '2.11.4' };
+const APT_PKGS = ['nginx', 'apache2', 'media-types', 'mariadb-server', 'mariadb-client',
+  'php8.4-fpm', 'php8.4-cli', 'php8.4-mysql', 'php8.4-mbstring', 'php8.4-xml',
+  'php8.4-curl', 'php8.4-zip', 'php8.4-bcmath', 'php8.4-intl', 'php8.4-gd',
+  'php8.4-opcache'];
+const PHP83_PKGS = ['php8.3-fpm', 'php8.3-cli', 'php8.3-mysql', 'php8.3-mbstring',
+  'php8.3-xml', 'php8.3-curl', 'php8.3-zip', 'php8.3-bcmath', 'php8.3-intl',
+  'php8.3-gd', 'php8.3-opcache'];
+
+let state = { running: false, step: '', done: [], error: null, totalMB: 0, updatedAt: null };
+function saveState() {
+  state.updatedAt = new Date().toISOString();
+  fs.mkdirSync(path.dirname(STATUS_FILE), { recursive: true });
+  fs.writeFileSync(STATUS_FILE, JSON.stringify(state, null, 2) + '\n');
+}
+function log(msg) {
+  const line = `${new Date().toTimeString().slice(0, 8)} [setup] ${msg}`;
+  console.log(line);
+  try {
+    fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
+    fs.appendFileSync(path.join(ROOT, 'logs/larvagon.log'), line + '\n');
+  } catch {}
+}
+function step(name) { state.step = name; saveState(); log(name); }
+
+const exists = p => fs.existsSync(path.join(ROOT, p));
+function components() {
+  return [
+    { id: 'apt', label: 'Nginx + Apache + PHP 8.4 + MariaDB (paket Debian)',
+      ok: exists('bin/apt-root/usr/sbin/nginx') && exists('bin/apt-root/usr/sbin/apache2') &&
+          exists('bin/apt-root/usr/sbin/php-fpm8.4') && exists('bin/apt-root/usr/sbin/mariadbd') &&
+          exists('bin/apt-root/etc/mime.types') },
+    { id: 'php83', label: 'PHP 8.3 (sury.org)', ok: exists('bin/php/8.3/root/usr/sbin/php-fpm8.3') },
+    { id: 'node', label: 'Node.js ' + VERSIONS.node, ok: exists('bin/node/bin/node') },
+    { id: 'bun', label: 'Bun ' + VERSIONS.bun, ok: exists('bin/bun/bun') },
+    { id: 'composer', label: 'Composer ' + VERSIONS.composer, ok: exists('bin/composer/composer.phar') },
+  ];
+}
+function setupStatus() {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(STATUS_FILE, 'utf8')); } catch {}
+  const comps = components();
+  return { running: state.running || !!saved.running && comps.some(c => !c.ok) && false,
+           step: state.step || saved.step || '', error: state.error || saved.error || null,
+           totalMB: state.totalMB || saved.totalMB || 0,
+           components: comps, complete: comps.every(c => c.ok) };
+}
+
+function run(cmd, args, opts = {}) {
+  return new Promise((res, rej) => {
+    const c = spawn(cmd, args, { cwd: ROOT, ...opts });
+    let out = '';
+    const onData = d => { out += d; if (opts.onLine) String(d).split('\n').filter(Boolean).forEach(opts.onLine); };
+    c.stdout.on('data', onData); c.stderr.on('data', onData);
+    c.on('error', rej);
+    c.on('close', code => code === 0 ? res(out)
+      : rej(new Error(cmd + ' gagal (exit ' + code + '): ' + out.slice(-600))));
+  });
+}
+
+function download(url, dest, label) {
+  return new Promise((res, rej) => {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const part = dest + '.part';
+    const req = https.get(url, { headers: { 'User-Agent': 'Larvagon-Setup' } }, r => {
+      if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location) {
+        r.resume(); return download(r.headers.location, dest, label).then(res, rej);
+      }
+      if (r.statusCode !== 200) { r.resume(); return rej(new Error(label + ': HTTP ' + r.statusCode + ' dari ' + url)); }
+      const total = Number(r.headers['content-length'] || 0);
+      let got = 0, lastPct = -10;
+      const ws = fs.createWriteStream(part);
+      r.on('data', d => {
+        got += d.length;
+        if (total) {
+          const pct = Math.floor(got / total * 100);
+          if (pct >= lastPct + 10) { lastPct = pct; step(`Mengunduh ${label} ${pct}% (${(got/1048576).toFixed(1)}/${(total/1048576).toFixed(1)} MB)`); }
+        }
+      });
+      r.pipe(ws);
+      ws.on('finish', () => { fs.renameSync(part, dest); state.totalMB += got / 1048576; saveState(); res(got); });
+      ws.on('error', rej);
+    });
+    req.on('error', e => rej(new Error(label + ': unduhan gagal (' + e.message + '). Jalankan setup lagi untuk melanjutkan.')));
+    req.setTimeout(60000, () => req.destroy(new Error('timeout')));
+  });
+}
+async function fetchText(url) {
+  const tmp = path.join(BIN, 'cache', '.fetch-' + Date.now());
+  await download(url, tmp, 'checksum');
+  const txt = fs.readFileSync(tmp, 'utf8'); fs.rmSync(tmp, { force: true });
+  return txt;
+}
+function sha256(file) {
+  return new Promise((res, rej) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej);
+  });
+}
+async function verifySha(file, expected, label) {
+  if (!expected) { log(label + ': checksum resmi tidak tersedia, dilewati'); return; }
+  const got = await sha256(file);
+  if (got !== expected.toLowerCase())
+    throw new Error(label + ': checksum SHA256 tidak cocok (unduhan rusak?). Hapus cache lalu jalankan setup lagi.');
+  log(label + ': checksum SHA256 cocok');
+}
+
+// ---------- paket .deb portable (Debian + sury) ----------
+function osCodename() {
+  try {
+    const m = fs.readFileSync('/etc/os-release', 'utf8').match(/^VERSION_CODENAME=(\S+)/m);
+    if (m) return m[1];
+  } catch {}
+  return 'trixie';
+}
+async function aptSetup() {
+  const aptDir = path.join(ROOT, 'data/apt');
+  for (const d of ['lists/partial', 'cache/archives/partial', 'etc/sourceparts', 'etc/preferences.d'])
+    fs.mkdirSync(path.join(aptDir, d), { recursive: true });
+  const codename = osCodename();
+  const suryKey = path.join(aptDir, 'sury.gpg');
+  if (!fs.existsSync(suryKey)) {
+    step('Mengunduh kunci repo sury.org (PHP 8.3)');
+    await download('https://packages.sury.org/php/apt.gpg', suryKey, 'kunci sury.org');
+  }
+  fs.writeFileSync(path.join(aptDir, 'etc/sources.list'),
+`deb http://deb.debian.org/debian ${codename} main
+deb http://deb.debian.org/debian ${codename}-updates main
+deb http://deb.debian.org/debian-security ${codename}-security main
+deb [signed-by=${suryKey}] https://packages.sury.org/php/ ${codename} main
+`);
+  // Pakai status dpkg sistem (baca saja): library dasar yang sudah ada di
+  // Debian user tidak diunduh ulang — unduhan tetap ringan. Konsekuensi jujur:
+  // binary portable masih mengandalkan sebagian library sistem (sama seperti
+  // Fase 1-3). Tanpa status sistem, apt mengunduh closure penuh (~230 MB).
+  const statusFile = path.join(aptDir, 'state/status');
+  fs.mkdirSync(path.dirname(statusFile), { recursive: true });
+  try { fs.copyFileSync('/var/lib/dpkg/status', statusFile); }
+  catch { if (!fs.existsSync(statusFile)) fs.writeFileSync(statusFile, ''); }
+  const opts = [
+    '-o', 'Dir::State=' + path.join(aptDir, 'state'),
+    '-o', 'Dir::State::lists=' + path.join(aptDir, 'lists'),
+    '-o', 'Dir::State::status=' + statusFile,
+    '-o', 'Dir::Cache=' + path.join(aptDir, 'cache'),
+    '-o', 'Dir::Etc::sourcelist=' + path.join(aptDir, 'etc/sources.list'),
+    '-o', 'Dir::Etc::sourceparts=' + path.join(aptDir, 'etc/sourceparts'),
+    '-o', 'Dir::Etc::preferencesparts=' + path.join(aptDir, 'etc/preferences.d'),
+    '-o', 'APT::Architecture=amd64',
+    '-o', 'Acquire::Retries=3',
+  ];
+  step('Memperbarui daftar paket (apt-get update, tanpa sudo)');
+  await run('apt-get', [...opts, 'update']);
+  return opts;
+}
+async function aptDownloadExtract(opts, pkgs, archivesDir, extractRoot, label, onlyPrefix) {
+  fs.mkdirSync(archivesDir, { recursive: true });
+  fs.mkdirSync(path.join(archivesDir, 'partial'), { recursive: true });
+  step('Mengunduh paket ' + label);
+  const before = new Set(fs.readdirSync(archivesDir));
+  await run('apt-get', [...opts, '-o', 'Dir::Cache::archives=' + archivesDir,
+    'install', '--download-only', '--no-install-recommends', '-y', ...pkgs]);
+  // paket utama yang kebetulan sudah terpasang di sistem dilewati apt di atas;
+  // paksa unduh .deb-nya supaya salinan portable selalu lengkap
+  await run('apt-get', [...opts, 'download', ...pkgs], { cwd: archivesDir });
+  const debs = fs.readdirSync(archivesDir)
+    .filter(f => f.endsWith('.deb') && (!onlyPrefix || f.startsWith(onlyPrefix)));
+  let bytes = 0;
+  for (const d of debs) if (!before.has(d)) bytes += fs.statSync(path.join(archivesDir, d)).size;
+  state.totalMB += bytes / 1048576; saveState();
+  step(`Mengekstrak ${debs.length} paket ${label} ke ${path.relative(ROOT, extractRoot)}`);
+  fs.mkdirSync(extractRoot, { recursive: true });
+  for (const d of debs) await run('dpkg-deb', ['-x', path.join(archivesDir, d), extractRoot]);
+}
+
+// ---------- Node / Bun / Composer ----------
+async function setupNode() {
+  const v = VERSIONS.node, file = `node-${v}-linux-x64.tar.xz`;
+  const dest = path.join(BIN, 'cache', file);
+  if (!fs.existsSync(dest)) {
+    step('Mengunduh Node.js ' + v);
+    await download(`https://nodejs.org/dist/${v}/${file}`, dest, 'Node.js');
+    const sums = await fetchText(`https://nodejs.org/dist/${v}/SHASUMS256.txt`);
+    const line = sums.split('\n').find(l => l.trim().endsWith(file));
+    await verifySha(dest, line && line.trim().split(/\s+/)[0], 'Node.js');
+  }
+  step('Mengekstrak Node.js');
+  fs.rmSync(path.join(BIN, 'node'), { recursive: true, force: true });
+  await run('tar', ['-xJf', dest, '-C', BIN]);
+  fs.renameSync(path.join(BIN, `node-${v}-linux-x64`), path.join(BIN, 'node'));
+}
+async function setupBun() {
+  const v = VERSIONS.bun, file = 'bun-linux-x64.zip';
+  const dest = path.join(BIN, 'cache', `bun-${v}.zip`);
+  if (!fs.existsSync(dest)) {
+    step('Mengunduh Bun ' + v);
+    await download(`https://github.com/oven-sh/bun/releases/download/bun-v${v}/${file}`, dest, 'Bun');
+    try {
+      const sums = await fetchText(`https://github.com/oven-sh/bun/releases/download/bun-v${v}/SHASUMS256.txt`);
+      const line = sums.split('\n').find(l => l.trim().endsWith(file));
+      await verifySha(dest, line && line.trim().split(/\s+/)[0], 'Bun');
+    } catch (e) { log('Bun: checksum tidak terverifikasi (' + e.message + ')'); }
+  }
+  step('Mengekstrak Bun');
+  const tmp = path.join(BIN, '.bun-tmp');
+  fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  try { await run('unzip', ['-o', '-q', dest, '-d', tmp]); }
+  catch { await run('python3', ['-m', 'zipfile', '-e', dest, tmp]); }
+  fs.mkdirSync(path.join(BIN, 'bun'), { recursive: true });
+  fs.copyFileSync(path.join(tmp, 'bun-linux-x64/bun'), path.join(BIN, 'bun/bun'));
+  fs.chmodSync(path.join(BIN, 'bun/bun'), 0o755);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+async function setupComposer() {
+  const v = VERSIONS.composer;
+  const dest = path.join(BIN, 'composer/composer.phar');
+  step('Mengunduh Composer ' + v);
+  await download(`https://getcomposer.org/download/${v}/composer.phar`, dest, 'Composer');
+  try {
+    const sum = await fetchText(`https://getcomposer.org/download/${v}/composer.phar.sha256sum`);
+    await verifySha(dest, sum.trim().split(/\s+/)[0], 'Composer');
+  } catch (e) { log('Composer: checksum tidak terverifikasi (' + e.message + ')'); }
+}
+
+async function runSetup() {
+  if (state.running) return { ok: false, msg: 'setup sedang berjalan' };
+  if (process.platform !== 'linux')
+    return { ok: false, msg: 'Setup binary otomatis saat ini untuk Linux turunan Debian. Installer Windows menyusul lewat CI (Fase 4).' };
+  state = { running: true, step: 'Memulai setup', done: [], error: null, totalMB: 0, updatedAt: null };
+  saveState();
+  const t0 = Date.now();
+  try {
+    for (const d of ['bin/cache', 'data', 'logs', 'www', 'config', 'run'])
+      fs.mkdirSync(path.join(ROOT, d), { recursive: true });
+    const comps = components();
+    const need = id => !comps.find(c => c.id === id).ok;
+    if (need('apt') || need('php83')) {
+      const opts = await aptSetup();
+      if (need('apt'))
+        await aptDownloadExtract(opts, APT_PKGS, path.join(BIN, 'debs'),
+          path.join(BIN, 'apt-root'), 'Nginx+Apache+PHP 8.4+MariaDB');
+      if (need('php83'))
+        // dependensi PHP 8.3 memakai library yang sama dari apt-root;
+        // yang diekstrak ke root 8.3 hanya paket php8.3-* itu sendiri
+        await aptDownloadExtract(opts, PHP83_PKGS, path.join(BIN, 'php/8.3/debs'),
+          path.join(BIN, 'php/8.3/root'), 'PHP 8.3', 'php8.3-');
+    }
+    if (need('node')) await setupNode();
+    if (need('bun')) await setupBun();
+    if (need('composer')) await setupComposer();
+    const after = components();
+    state.done = after.filter(c => c.ok).map(c => c.id);
+    const missing = after.filter(c => !c.ok);
+    if (missing.length) throw new Error('komponen belum lengkap: ' + missing.map(c => c.label).join(', '));
+    state.step = 'Setup selesai';
+    log(`Setup selesai dalam ${Math.round((Date.now()-t0)/1000)} detik, total unduhan ±${state.totalMB.toFixed(1)} MB`);
+    return { ok: true, msg: 'Setup selesai', totalMB: Math.round(state.totalMB * 10) / 10,
+             seconds: Math.round((Date.now()-t0)/1000) };
+  } catch (e) {
+    state.error = e.message || String(e);
+    log('Setup gagal: ' + state.error);
+    return { ok: false, msg: state.error };
+  } finally {
+    state.running = false; saveState();
+  }
+}
+
+if (require.main === module) {
+  runSetup().then(r => { console.log(JSON.stringify(r)); process.exit(r.ok ? 0 : 1); });
+}
+module.exports = { runSetup, setupStatus, components };

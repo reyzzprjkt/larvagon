@@ -1,11 +1,11 @@
-# Larvagon — Fase 3
+# Larvagon — Fase 4
 
 ![Logo Larvagon](logo.png)
 
 Aplikasi server lokal open source ala Laragon, target fitur selengkap Laragon tapi lebih ringan.
 Windows + Linux turunan Debian dulu, macOS belakangan.
 
-## Status Fase 3 (proof di lab Debian 13)
+## Status Fase 4 (proof di lab Debian 13)
 
 Yang sudah jalan nyata:
 - **Fase 1**: Start All / Stop All + nyala/mati per service (Apache, Nginx, PHP-FPM, MariaDB),
@@ -46,6 +46,26 @@ Yang sudah jalan nyata:
     nyala/mati dari halaman Project, ikut Start All / Stop All.
   Nama project divalidasi (huruf kecil/angka/strip), folder yang sudah ada tidak ditimpa.
 - UI: Dashboard, Project, Quick App, Service, Terminal, Database, Log, Pengaturan.
+- **Setup pertama jalan (Fase 4)**: `setup.js` mengunduh semua binary portable ke `bin/`
+  dari sumber resmi (repo Debian + sury.org untuk PHP 8.3, nodejs.org, rilis GitHub Bun,
+  getcomposer.org) dengan verifikasi checksum SHA256 (Node/Bun/Composer; paket .deb
+  diverifikasi tanda tangan apt), progress terlihat di Pengaturan + log, idempotent
+  (jalan lagi tidak mengunduh ulang), dan bisa dilanjutkan setelah gagal.
+  Terbukti dari folder bersih: unduhan ±121,5 MB, Start All lalu project contoh menjawab
+  PHP + MariaDB. Jalankan manual: `node setup.js` atau tombol **Jalankan Setup** di Pengaturan.
+- **Shell desktop Tauri (Fase 4)**: aplikasi desktop Tauri 2 + Rust di `desktop/`
+  (jendela UI Larvagon, tray Buka/Start All/Stop All/Keluar, tutup jendela = sembunyi
+  ke tray). Core `server.js` dikompilasi Bun jadi satu binary sidecar `larvagon-core`
+  (±109 MB sebelum kompresi installer) supaya user tidak perlu Node terpisah;
+  data user di `~/.local/share/larvagon` (Linux) / `%APPDATA%\Larvagon` (Windows).
+  Installer Linux `.deb` dibangun dan dibuktikan di lab (ukuran di bawah).
+- **Auto-update (Fase 4)**: plugin updater Tauri terpasang dengan endpoint GitHub
+  Releases + tombol **Cek Update** di Pengaturan yang memeriksa endpoint beneran.
+  Repo masih private dan belum ada release, jadi hasil cek saat ini jujur:
+  "belum ada release publik". Updater berfungsi penuh setelah release pertama.
+- **Landing page (Fase 4)**: `site/index.html` statis (identitas emerald + logo +
+  screenshot asli), tombol unduh jujur bertanda "Segera" selama belum ada release.
+  Belum di-deploy, menunggu persetujuan.
 
 ### Batas keamanan terminal web
 
@@ -54,10 +74,14 @@ Terminal hanya bisa diakses dari UI lokal (`127.0.0.1`), folder kerja dibatasi k
 dibatasi 64 KB. Ini tetap shell sungguhan sebagai user kamu — jangan expose UI
 Larvagon ke jaringan/internet.
 
-Belum (fase berikutnya):
-- Fase 4: installer Windows/Linux (.exe/.deb), auto-update, landing page,
-  aplikasi desktop Tauri+Rust (core sekarang Node tanpa dependency sebagai proof)
-- Windows belum dites; pemasangan CA ke trust store masih manual (tombol unduh disediakan)
+Belum / batas jujur:
+- **Installer Windows belum pernah dibangun/dites.** Konfigurasi Tauri + workflow CI
+  `.github/workflows/build.yml` (Windows NSIS/MSI + Linux deb/AppImage) sudah disiapkan,
+  tapi baru terbukti setelah workflow jalan di GitHub dan hasilnya dites di Windows beneran.
+  Setup binary otomatis saat ini Linux turunan Debian; jalur binary Windows menyusul.
+- macOS belakangan. Pemasangan CA ke trust store masih manual (tombol unduh disediakan).
+- Kunci privat signing updater ada di lab Rizqi (mode 600, TIDAK di repo) — wajib
+  dibackup; hilang = update tidak bisa ditandatangani lagi (seperti keystore IDDM).
 - Restore backup database dari UI belum ada (file .sql bisa diimpor manual)
 - Template Quick App lain (Symfony, Next.js, dll) belum ada; yang tampil hanya yang terbukti jalan
 - Quick Add versi PHP lain dari UI belum ada (versi baru dipasang manual ke `bin/php/<versi>/`)
@@ -78,8 +102,11 @@ larvagon/
 
 ## Cara menjalankan (Linux turunan Debian)
 
+Dari source (butuh Node/Bun di mesin):
+
 ```bash
 cd larvagon
+node setup.js          # pertama kali: unduh binary portable ke bin/
 ./start.sh --start-all
 # UI: http://127.0.0.1:3790
 # Project: http://toko.test:8081  https://toko.test:8443

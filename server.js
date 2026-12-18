@@ -1,8 +1,9 @@
 'use strict';
-// Larvagon Fase 3 — core pengelola service lokal (proof di lab, menuju Tauri+Rust).
+// Larvagon Fase 4 — core pengelola service lokal (shell desktop Tauri + core ini).
 // Fase 2: hosts *.test, HTTPS lokal, database manager. Fase 3: multi-versi PHP
 // (global + per project), Node/Bun/Composer portable, terminal web, Quick App.
-// Tanpa dependency: Node bawaan saja. Semua binary portable di bin/apt-root.
+// Fase 4: setup pertama jalan (setup.js), cek update, dibungkus Tauri.
+// Tanpa dependency: Node/Bun bawaan saja. Semua binary portable di bin/apt-root.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -10,9 +11,22 @@ const net = require('net');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 
-const ROOT = __dirname;
+const APP_VERSION = '0.4.0';
+const ROOT = process.env.LARVAGON_ROOT ||
+  (path.basename(process.execPath).startsWith('larvagon-core')
+    ? path.dirname(process.execPath) : __dirname);
+const RES = process.env.LARVAGON_RES || ROOT; // ui.html/logo/larvagon.json bawaan installer
 const APT = path.join(ROOT, 'bin/apt-root');
-const CFG = JSON.parse(fs.readFileSync(path.join(ROOT, 'larvagon.json'), 'utf8'));
+function readCfg() {
+  for (const f of [path.join(ROOT,'larvagon.json'), path.join(RES,'larvagon.json')])
+    try { return JSON.parse(fs.readFileSync(f,'utf8')); } catch {}
+  return { ports:{ui:3790,nginx:8081,apache:8080,mariadb:3306,nginxHttps:8443,apacheHttps:8444},
+           versions:{}, sizes:{}, downloadMB:130, binaryMB:668 };
+}
+const CFG = readCfg();
+let setupMod = null;
+try { setupMod = require('./setup.js'); } catch {}
+const DB_USER = (() => { try { return require('os').userInfo().username; } catch { return 'user'; } })();
 const P = CFG.ports;
 const ENV = { ...process.env,
   LD_LIBRARY_PATH: [path.join(APT,'usr/lib/x86_64-linux-gnu'), path.join(APT,'lib/x86_64-linux-gnu')].join(':'),
@@ -251,7 +265,7 @@ const SERVICES = {
       `--basedir=${APT}/usr`, `--datadir=${ROOT}/data/mysql`,
       `--socket=${ROOT}/run/mariadb.sock`, `--pid-file=${ROOT}/run/mariadb.pid`,
       `--port=${P.mariadb}`, '--bind-address=127.0.0.1',
-      `--log-error=${ROOT}/logs/mariadb-error.log`, '--user=user'] },
+      `--log-error=${ROOT}/logs/mariadb-error.log`, '--user='+DB_USER] },
   php: { label:'PHP-FPM', version:CFG.versions.php, port:null, size:CFG.sizes.php,
     cmd: () => [PHP_VERSIONS[activePhp()].fpm,
       '--fpm-config', path.join(ROOT,`config/php-fpm-${activePhp()}.conf`),
@@ -296,7 +310,7 @@ async function ensureMariaDb() {
   log('mariadb', 'inisialisasi data directory pertama kali...');
   await run(path.join(APT,'usr/bin/mariadb-install-db'),
     [`--basedir=${APT}/usr`, `--datadir=${ROOT}/data/mysql`,
-     '--auth-root-authentication-method=normal', '--skip-test-db', '--user=user']);
+     '--auth-root-authentication-method=normal', '--skip-test-db', '--user='+DB_USER]);
   log('mariadb', 'data directory siap');
 }
 async function seedDatabases() {
@@ -803,8 +817,36 @@ async function status() {
       bun: { version:(CFG.versions&&CFG.versions.bun)||'-', installed:fs.existsSync(path.join(ROOT,'bin/bun/bun')) },
       composer: { version:(CFG.versions&&CFG.versions.composer)||'-', installed:fs.existsSync(path.join(ROOT,'bin/composer/composer.phar')) } },
     templates: TEMPLATES,
+    appVersion: APP_VERSION,
+    setup: setupMod ? setupMod.setupStatus() : null,
     ports: P, ramMB: Math.round(process.memoryUsage().rss/1048576),
     binaryMB: CFG.binaryMB, downloadMB: CFG.downloadMB };
+}
+
+// ---------- Fase 4: cek update (GitHub Releases) ----------
+function checkUpdate() {
+  return new Promise(res => {
+    const https = require('https');
+    const req = https.get('https://api.github.com/repos/reyzzprjkt/larvagon/releases/latest',
+      { headers: { 'User-Agent': 'Larvagon/' + APP_VERSION, Accept: 'application/vnd.github+json' } }, r => {
+        let d = ''; r.on('data', c => d += c); r.on('end', () => {
+          if (r.statusCode === 404)
+            return res({ ok:true, update:false, version:APP_VERSION,
+              msg:'Belum ada release publik (repo masih private). Updater berfungsi penuh setelah release pertama diterbitkan.' });
+          if (r.statusCode !== 200)
+            return res({ ok:false, version:APP_VERSION, msg:'GitHub menjawab HTTP ' + r.statusCode });
+          try {
+            const rel = JSON.parse(d);
+            const latest = String(rel.tag_name || '').replace(/^v/, '');
+            const newer = latest && latest !== APP_VERSION;
+            res({ ok:true, update:newer, version:APP_VERSION, latest,
+                  msg: newer ? 'Versi baru tersedia: ' + latest : 'Sudah versi terbaru (' + APP_VERSION + ').' });
+          } catch { res({ ok:false, version:APP_VERSION, msg:'respons GitHub tidak terbaca' }); }
+        });
+      });
+    req.on('error', e => res({ ok:false, version:APP_VERSION, msg:'tidak terjangkau: ' + e.message }));
+    req.setTimeout(8000, () => req.destroy(new Error('timeout')));
+  });
 }
 
 // ---------- HTTP UI + API ----------
@@ -812,14 +854,17 @@ function readBody(req) {
   return new Promise(res => { let d=''; req.on('data',c=>d+=c);
     req.on('end',()=>{ try { res(JSON.parse(d||'{}')); } catch { res({}); } }); });
 }
-const UI = fs.readFileSync(path.join(ROOT,'ui.html'), 'utf8');
+const UI = fs.readFileSync(fs.existsSync(path.join(ROOT,'ui.html')) ? path.join(ROOT,'ui.html') : path.join(RES,'ui.html'), 'utf8');
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const json = (o, code=200) => { res.writeHead(code, {'Content-Type':'application/json'}); res.end(JSON.stringify(o)); };
   try {
     if (url.pathname === '/') { res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}); return res.end(UI); }
-    if (url.pathname === '/logo.png') { res.writeHead(200, {'Content-Type':'image/png'}); return res.end(fs.readFileSync(path.join(ROOT,'logo.png'))); }
+    if (url.pathname === '/logo.png') { res.writeHead(200, {'Content-Type':'image/png'}); return res.end(fs.readFileSync(fs.existsSync(path.join(ROOT,'logo.png')) ? path.join(ROOT,'logo.png') : path.join(RES,'logo.png'))); }
     if (url.pathname === '/api/status') return json(await status());
+    if (url.pathname === '/api/setup/status')
+      return json(setupMod ? setupMod.setupStatus() : { complete:false, components:[], error:'setup.js tidak ditemukan' });
+    if (url.pathname === '/api/update/check') return json(await checkUpdate());
     if (url.pathname === '/api/ca.crt') {
       const ca = path.join(CERT_DIR,'ca.crt');
       if (!fs.existsSync(ca)) { res.writeHead(404); return res.end('CA belum dibuat'); }
@@ -834,6 +879,12 @@ const server = http.createServer(async (req, res) => {
       Math.max(0, parseInt(url.searchParams.get('page')||'0',10)||0)));
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       const [, , action, name] = url.pathname.split('/');
+      if (action === 'setup' && name === 'run') {
+        if (!setupMod) return json({ ok:false, msg:'setup.js tidak ditemukan' });
+        if (setupMod.setupStatus().running) return json({ ok:false, msg:'setup sedang berjalan' });
+        setupMod.runSetup().then(r => log('setup', r.ok ? 'setup selesai' : 'setup gagal: ' + r.msg));
+        return json({ ok:true, msg:'setup dimulai' });
+      }
       if (action === 'start' && SERVICES[name]) return json(await startService(name));
       if (action === 'stop' && SERVICES[name]) return json(await stopService(name));
       if (action === 'start-all') { const r={}; for (const n of ORDER) r[n]=await startService(n); for (const p of projects()) if (p.type==='node') startNodeApp(p.folder); return json(r); }
@@ -902,7 +953,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404); res.end('tidak ditemukan');
   } catch (e) { json({ ok:false, msg:String(e.message||e) }, 500); }
 });
-server.listen(P.ui, '127.0.0.1', async () => {
+if (process.argv.includes('--setup')) {
+  if (!setupMod) { console.error('setup.js tidak ditemukan'); process.exit(1); }
+  setupMod.runSetup().then(r => process.exit(r.ok ? 0 : 1));
+} else server.listen(P.ui, '127.0.0.1', async () => {
   log('larvagon', `UI berjalan di http://127.0.0.1:${P.ui}`);
   try { await ensureCerts(); } catch(e) { log('https','gagal membuat sertifikat: '+(e.message||e)); }
   genConfigs(); writeShims();

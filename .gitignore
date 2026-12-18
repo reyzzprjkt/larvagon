@@ -25,3 +25,7 @@ www/qlaravel/
 *.log
 hosts-backup.txt
 .env
+desktop/src-tauri/target/
+desktop/src-tauri/binaries/*
+!desktop/src-tauri/binaries/.gitkeep
+desktop/src-tauri/gen/

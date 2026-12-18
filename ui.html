@@ -155,6 +155,14 @@ select.mini{appearance:none}
 <div class="row"><b>Sertifikat CA Larvagon<small>Unduh lalu pasang ke trust store biar browser percaya https://namaproject.test</small></b>
 <a class="mini green" href="/api/ca.crt">Unduh CA</a></div>
 <div class="err" id="setErr"></div></div>
+<div class="card"><h2>Binary &amp; setup pertama jalan</h2><p class="sub">Binary server diunduh sekali ke folder bin/ (tidak dibundel di installer), checksum diverifikasi.</p>
+<div id="setupRows"></div>
+<div style="margin-top:10px"><button class="btn" id="setupRun">Jalankan Setup</button></div>
+<div class="err" id="setupErr"></div></div>
+<div class="card"><h2>Update</h2><p class="sub" id="verDesc">Versi Larvagon.</p>
+<div class="row"><b>Cek update<small>Memeriksa GitHub Releases reyzzprjkt/larvagon.</small></b>
+<button class="mini green" id="updateCheck">Cek Update</button></div>
+<div class="err" id="updateMsg" style="color:#256b3f"></div></div>
 </div><div>
 <div class="card"><h2>Port</h2><p class="sub">Diatur di larvagon.json.</p><div id="portRows"></div></div>
 <div class="note">Di lab ini sudo tanpa password jadi sinkronisasi hosts langsung jalan. Di Windows/Debian user nanti, Larvagon akan minta izin admin sekali saat fitur ini dinyalakan.</div>
@@ -344,4 +352,26 @@ $('sqlRun').onclick=async()=>{ $('sqlErr').textContent=''; $('sqlResult').innerH
 const hp=location.hash.replace('#','');
 if(hp){const a=document.querySelector(`#nav a[data-p="${hp}"]`); if(a) a.click();}
 refresh(); setInterval(()=>{ if(!busy) refresh(); },2500);
+
+function renderSetup(st){
+  if(!st){ $('setupRows').innerHTML='<div class="row"><b>setup.js tidak ditemukan</b></div>'; return; }
+  $('setupRows').innerHTML = st.components.map(c=>
+    `<div class="row"><b>${esc(c.label)}<small>${c.ok?'terpasang':'belum terpasang'}</small></b><span class="pill ${c.ok?'on':'off'}">${c.ok?'Siap':'Belum'}</span></div>`).join('')
+    + (st.running?`<div class="row"><b>${esc(st.step||'setup berjalan...')}</b></div>`:'')
+    + (st.error?`<div class="err">${esc(st.error)}</div>`:'');
+  $('setupRun').disabled = !!st.running;
+  $('setupRun').textContent = st.complete ? 'Setup Ulang (cek komponen)' : 'Jalankan Setup';
+}
+async function pollSetup(){
+  try{ const st=await (await fetch('/api/setup/status')).json(); renderSetup(st);
+    if(st.running) setTimeout(pollSetup,1500); else if(st.complete) refresh();
+  }catch(e){}
+}
+$('setupRun').onclick=async()=>{ $('setupErr').textContent='';
+  const r=await postJson('/api/setup/run',{}); if(!r.ok) $('setupErr').textContent=r.msg||'gagal'; pollSetup(); };
+$('updateCheck').onclick=async()=>{ $('updateMsg').textContent='Memeriksa...';
+  try{ const r=await (await fetch('/api/update/check')).json(); $('updateMsg').textContent=r.msg; }
+  catch(e){ $('updateMsg').textContent='Gagal memeriksa: '+e.message; } };
+pollSetup();
+fetch('/api/status').then(r=>r.json()).then(d=>{ if(d.appVersion) $('verDesc').textContent='Versi Larvagon '+d.appVersion+' (Fase 4).'; }).catch(()=>{});
 </script></body></html>

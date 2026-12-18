@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Larvagon — Server lokal ringan ala Laragon</title>
+<meta name="description" content="Larvagon: server pengembangan lokal ringan untuk Windows dan Linux turunan Debian. Apache + Nginx, PHP multi-versi, MariaDB, Node, Bun, domain .test dan HTTPS lokal otomatis.">
+<style>
+:root{--green:#0e7a3d;--dark:#0d2818;--cream:#fff8e7;--ink:#14231a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--cream)}
+header{background:var(--dark);color:#eafff1;text-align:center;padding:56px 20px 44px}
+header img{width:150px;height:150px;border-radius:28px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+h1{font-size:52px;margin:18px 0 6px;letter-spacing:-1px}
+.tag{font-size:20px;opacity:.88;max-width:640px;margin:0 auto}
+.btn{display:inline-block;margin-top:26px;padding:14px 30px;border-radius:999px;font-weight:700;font-size:17px;
+  background:#39473d;color:#b9c9bd;cursor:not-allowed;border:2px dashed #5b7263}
+.note{font-size:14px;opacity:.75;margin-top:10px}
+main{max-width:1020px;margin:0 auto;padding:44px 20px 20px}
+h2{font-size:30px;margin:38px 0 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:#fff;border:1.5px solid #dce8de;border-radius:16px;padding:20px}
+.card b{font-size:18px}.card p{margin:8px 0 0;line-height:1.55;color:#3c4a40}
+.shot{width:100%;border-radius:16px;border:1.5px solid #dce8de;margin:10px 0 4px}
+.cap{font-size:14px;color:#5b7263;margin-bottom:22px}
+.honest{background:#fff3d6;border:1.5px solid #ecd9a0;border-radius:16px;padding:20px;line-height:1.6}
+footer{text-align:center;padding:34px 20px 48px;color:#5b7263;font-size:14px}
+a{color:var(--green)}
+</style>
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="Logo Larvagon: ulat berkacamata">
+  <h1>Larvagon</h1>
+  <p class="tag">Server lokal ringan ala Laragon untuk Windows &amp; Linux turunan Debian.
+  Apache + Nginx, PHP multi-versi, MariaDB, Node, Bun — nyala dalam sekali klik.</p>
+  <span class="btn" aria-disabled="true">Unduh — Segera</span>
+  <p class="note">Release publik pertama belum diterbitkan. Installer Windows &amp; Linux sedang disiapkan lewat CI;
+  halaman ini akan menautkan unduhan resmi begitu release-nya ada.</p>
+</header>
+<main>
+  <h2>Yang sudah jalan</h2>
+  <div class="grid">
+    <div class="card"><b>Apache + Nginx sekaligus</b>
+      <p>Dua web server dalam satu aplikasi, bisa dipilih per project. Start/Stop All atau per service.</p></div>
+    <div class="card"><b>PHP 8.4 + 8.3, per project</b>
+      <p>Ganti versi PHP global atau kunci per project — toko di 8.3 dan blog di 8.4 bisa jalan bersamaan.</p></div>
+    <div class="card"><b>Domain .test + HTTPS lokal otomatis</b>
+      <p>Taruh folder di <code>www/</code>, domain <code>namaproject.test</code> dan sertifikat lokalnya dibuatkan sendiri.</p></div>
+    <div class="card"><b>MariaDB + database manager ringan</b>
+      <p>Database tiap project dibuat otomatis, bisa dijelajahi dan di-backup satu klik dari aplikasi.</p></div>
+    <div class="card"><b>Node, Bun, Composer + Terminal</b>
+      <p>Runtime portable siap di PATH per folder project, lengkap dengan terminal di dalam aplikasi.</p></div>
+    <div class="card"><b>Quick App</b>
+      <p>Project PHP kosong, WordPress, Laravel, atau Node jadi dalam sekali klik — folder, domain, HTTPS, database otomatis.</p></div>
+    <div class="card"><b>Ringan: binary diunduh saat dibutuhkan</b>
+      <p>Installer kecil; binary server (±130 MB) diunduh sekali saat pertama jalan dengan verifikasi checksum,
+      bukan dibundel semua di installer.</p></div>
+    <div class="card"><b>Portable satu folder</b>
+      <p><code>www/ bin/ data/ logs/</code> dalam satu tempat. Pindah folder, project ikut.</p></div>
+  </div>
+
+  <h2>Tampilannya</h2>
+  <img class="shot" src="screenshots/dashboard.png" alt="Dashboard Larvagon">
+  <p class="cap">Dashboard — status service nyata, Start All sekali klik.</p>
+  <img class="shot" src="screenshots/quickapp.png" alt="Quick App Larvagon">
+  <p class="cap">Quick App — empat template yang terbukti jalan.</p>
+  <img class="shot" src="screenshots/terminal.png" alt="Terminal Larvagon">
+  <p class="cap">Terminal — php, node, bun, composer siap pakai per project.</p>
+
+  <h2>Jujur-jujuran</h2>
+  <div class="honest">
+    Larvagon masih dimasak. Yang terbukti hari ini: core + semua fitur di atas jalan di Linux (Debian)
+    dan shell desktop-nya dibangun untuk Linux. Installer Windows disiapkan lewat CI dan belum pernah
+    dites di Windows beneran. macOS belakangan. Repo-nya masih private selama masa masak ini —
+    Larvagon akan open source saat release publik pertama.
+  </div>
+</main>
+<footer>Larvagon — dibuat oleh Reyzz Prjkt · <a href="https://reyzzprjkt.my.id/projects/larvagon">Halaman project</a></footer>
+</body>
+</html>
