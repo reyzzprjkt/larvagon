@@ -1,0 +1,8 @@
+{
+  "name": "qnode",
+  "domain": "qnode.test",
+  "server": "node",
+  "stack": "Node.js",
+  "type": "node",
+  "port": 3101
+}

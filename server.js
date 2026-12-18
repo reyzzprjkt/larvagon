@@ -1,12 +1,14 @@
 'use strict';
-// Larvagon Fase 2 — core pengelola service lokal (proof di lab, menuju Tauri+Rust).
-// Fase 2: sinkronisasi hosts *.test, HTTPS lokal (CA Larvagon), database manager ringan.
+// Larvagon Fase 3 — core pengelola service lokal (proof di lab, menuju Tauri+Rust).
+// Fase 2: hosts *.test, HTTPS lokal, database manager. Fase 3: multi-versi PHP
+// (global + per project), Node/Bun/Composer portable, terminal web, Quick App.
 // Tanpa dependency: Node bawaan saja. Semua binary portable di bin/apt-root.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 
 const ROOT = __dirname;
 const APT = path.join(ROOT, 'bin/apt-root');
@@ -29,7 +31,7 @@ function log(svc, msg) {
 
 // ---------- pengaturan Fase 2 (hosts + HTTPS) ----------
 const SETTINGS_FILE = path.join(ROOT,'config/settings.json');
-let SETTINGS = { hostsSync:true, https:true };
+let SETTINGS = { hostsSync:true, https:true, phpVersion:'8.4' };
 try { SETTINGS = { ...SETTINGS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE,'utf8')) }; } catch {}
 function saveSettings() { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS,null,2)+'\n'); }
 const HOSTS_BEGIN = '# >>> Larvagon (jangan edit manual) >>>';
@@ -45,6 +47,56 @@ function hostsBlockDomains() {
   } catch { return null; }
 }
 
+
+// ---------- Fase 3: multi-versi PHP ----------
+const PHP_VERSIONS = {
+  '8.4': { version:'8.4.29', root:APT, fpm:path.join(APT,'usr/sbin/php-fpm8.4'),
+           cli:path.join(APT,'usr/bin/php8.4'), extDir:path.join(APT,'usr/lib/php/20240924') },
+  '8.3': { version:'8.3.38', root:path.join(ROOT,'bin/php/8.3/root'),
+           fpm:path.join(ROOT,'bin/php/8.3/root/usr/sbin/php-fpm8.3'),
+           cli:path.join(ROOT,'bin/php/8.3/root/usr/bin/php8.3'),
+           extDir:path.join(ROOT,'bin/php/8.3/root/usr/lib/php/20230831') },
+};
+const phpInstalled = v => fs.existsSync(PHP_VERSIONS[v].fpm);
+const activePhp = () => phpInstalled(SETTINGS.phpVersion) ? SETTINGS.phpVersion : '8.4';
+const phpOf = proj => (proj.php && phpInstalled(proj.php)) ? proj.php : activePhp();
+const fpmChildren = {};   // versi -> ChildProcess PHP-FPM
+const nodeApps = {};      // folder -> ChildProcess aplikasi Node
+function larvagonEnv() {
+  return { ...ENV,
+    PATH: [path.join(ROOT,'bin/shims'), path.join(ROOT,'bin/node/bin'),
+           path.join(ROOT,'bin/bun'), ENV.PATH].join(':'),
+    HOME: process.env.HOME || ROOT,
+    COMPOSER_HOME: path.join(ROOT,'data/composer-home'),
+    PHPRC: path.join(ROOT,'config/php.ini'),
+    COMPOSER_ALLOW_SUPERUSER: '1' };
+}
+function writeShims() {
+  const dir = path.join(ROOT,'bin/shims'); fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(path.join(dir,'php'),
+`#!/bin/bash
+# php mengikuti versi aktif Larvagon (config/settings.json)
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+V=$(sed -n 's/.*"phpVersion"[[:space:]]*:[[:space:]]*"\\([0-9.]*\\)".*/\\1/p' "$ROOT/config/settings.json" 2>/dev/null)
+export LD_LIBRARY_PATH="$ROOT/bin/apt-root/usr/lib/x86_64-linux-gnu:$ROOT/bin/apt-root/lib/x86_64-linux-gnu"
+if [ "$V" = "8.3" ]; then exec "$ROOT/bin/php/8.3/root/usr/bin/php8.3" -c "$ROOT/config/php-8.3.ini" "$@"; fi
+exec "$ROOT/bin/apt-root/usr/bin/php8.4" -c "$ROOT/config/php-8.4.ini" "$@"
+`, {mode:0o755});
+  fs.writeFileSync(path.join(dir,'composer'),
+`#!/bin/bash
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export COMPOSER_HOME="$ROOT/data/composer-home" COMPOSER_ALLOW_SUPERUSER=1 PHPRC="$ROOT/config/php.ini"
+exec "$ROOT/bin/shims/php" "$ROOT/bin/composer/composer.phar" "$@"
+`, {mode:0o755});
+  fs.writeFileSync(path.join(ROOT,'larvagon-env.sh'),
+`# Larvagon: PATH siap pakai (php versi aktif, composer, node, npm, bun)
+# Pakai: source ./larvagon-env.sh
+_LARVAGON_ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$_LARVAGON_ROOT/bin/shims:$_LARVAGON_ROOT/bin/node/bin:$_LARVAGON_ROOT/bin/bun:$PATH"
+export COMPOSER_HOME="$_LARVAGON_ROOT/data/composer-home"
+`, {mode:0o755});
+}
+
 function projects() {
   return fs.readdirSync(path.join(ROOT,'www'), {withFileTypes:true})
     .filter(e => e.isDirectory())
@@ -55,34 +107,47 @@ function projects() {
       const server = meta.server || 'nginx';
       const httpPort = server === 'apache' ? P.apache : P.nginx;
       const httpsPort = server === 'apache' ? P.apacheHttps : P.nginxHttps;
+      const type = meta.type || 'php';
+      const port = meta.port || null;
       return { name: meta.name || e.name, folder: e.name, domain,
                server, stack: meta.stack || 'PHP', db: meta.db || null,
-               httpUrl: `http://${domain}:${httpPort}`,
-               httpsUrl: SETTINGS.https ? `https://${domain}:${httpsPort}` : null,
-               https: !!SETTINGS.https };
+               type, port, docroot: meta.docroot || '',
+               php: meta.php || null,
+               nodeRunning: type==='node' ? !!(nodeApps[e.name] && !nodeApps[e.name].killed) : null,
+               httpUrl: type==='node' ? `http://127.0.0.1:${port}` : `http://${domain}:${httpPort}`,
+               httpsUrl: type!=='node' && SETTINGS.https ? `https://${domain}:${httpsPort}` : null,
+               https: type!=='node' && !!SETTINGS.https };
     });
 }
 
 // ---------- generate config ----------
 function genConfigs() {
   const projs = projects();
-  const extDir = path.join(APT,'usr/lib/php/20240924');
-  fs.writeFileSync(path.join(ROOT,'config/php.ini'),
-`extension_dir=${extDir}
-extension=mysqlnd.so
-extension=mysqli.so
-extension=pdo.so
-extension=pdo_mysql.so
-date.timezone=Asia/Jakarta
+  const EXT = ['mysqlnd','mysqli','pdo','pdo_mysql','mbstring','dom','simplexml','xml',
+    'xmlreader','xmlwriter','curl','zip','bcmath','intl','gd','exif','fileinfo','ctype',
+    'tokenizer','iconv','calendar','sockets','posix','phar'];
+  for (const [v, pv] of Object.entries(PHP_VERSIONS)) {
+    if (!phpInstalled(v)) continue;
+    const extLines = EXT.filter(e=>fs.existsSync(path.join(pv.extDir,e+'.so')))
+      .map(e=>'extension='+e+'.so').join('\n');
+    const opcache = fs.existsSync(path.join(pv.extDir,'opcache.so'))
+      ? 'zend_extension=opcache.so\nopcache.enable_cli=0\n' : '';
+    fs.writeFileSync(path.join(ROOT,`config/php-${v}.ini`),
+`extension_dir=${pv.extDir}
+${extLines}
+${opcache}date.timezone=Asia/Jakarta
 display_errors=On
+memory_limit=512M
+upload_max_filesize=64M
+post_max_size=64M
 `);
-  fs.writeFileSync(path.join(ROOT,'config/php-fpm.conf'),
+    fs.writeFileSync(path.join(ROOT,`config/php-fpm-${v}.conf`),
 `[global]
-pid = ${ROOT}/run/php-fpm.pid
-error_log = ${ROOT}/logs/php-fpm.log
+pid = ${ROOT}/run/php-fpm-${v}.pid
+error_log = ${ROOT}/logs/php-fpm-${v}.log
 daemonize = no
 [www]
-listen = ${ROOT}/run/php-fpm.sock
+listen = ${ROOT}/run/php-fpm-${v}.sock
 listen.mode = 0666
 pm = dynamic
 pm.max_children = 5
@@ -92,19 +157,22 @@ pm.max_spare_servers = 3
 clear_env = no
 php_admin_value[error_log] = ${ROOT}/logs/php-error.log
 `);
-  const nv = projs.filter(p=>p.server==='nginx').map(p =>
+  }
+  // kompatibilitas nama lama
+  fs.copyFileSync(path.join(ROOT,`config/php-${activePhp()}.ini`), path.join(ROOT,'config/php.ini'));
+  const nv = projs.filter(p=>p.type!=='node' && p.server==='nginx').map(p =>
 `server {
   listen 127.0.0.1:${P.nginx};
 ${SETTINGS.https ? `  listen 127.0.0.1:${P.nginxHttps} ssl;
   ssl_certificate ${CERT_DIR}/${p.domain}.crt;
   ssl_certificate_key ${CERT_DIR}/${p.domain}.key;` : ''}
   server_name ${p.domain};
-  root ${ROOT}/www/${p.folder};
+  root ${ROOT}/www/${p.folder}${p.docroot?'/'+p.docroot:''};
   index index.php index.html;
   access_log ${ROOT}/logs/nginx-access.log;
   location / { try_files $uri $uri/ /index.php?$query_string; }
   location ~ \\.php$ {
-    fastcgi_pass unix:${ROOT}/run/php-fpm.sock;
+    fastcgi_pass unix:${ROOT}/run/php-fpm-${phpOf(p)}.sock;
     include ${APT}/etc/nginx/fastcgi_params;
     fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
   }
@@ -129,15 +197,15 @@ http {
 }
 `);
   const mods = ['mpm_event','authz_core','authz_host','dir','mime','proxy','proxy_fcgi','rewrite','setenvif','env','headers', ...(SETTINGS.https?['socache_shmcb','ssl']:[])];
-  const av = projs.filter(p=>p.server==='apache').map(p => {
+  const av = projs.filter(p=>p.type!=='node' && p.server==='apache').map(p => {
     const body = `  ServerName ${p.domain}
-  DocumentRoot ${ROOT}/www/${p.folder}
-  <Directory ${ROOT}/www/${p.folder}>
+  DocumentRoot ${ROOT}/www/${p.folder}${p.docroot?'/'+p.docroot:''}
+  <Directory ${ROOT}/www/${p.folder}${p.docroot?'/'+p.docroot:''}>
     Require all granted
     AllowOverride All
   </Directory>
   <FilesMatch "\\.php$">
-    SetHandler "proxy:unix:${ROOT}/run/php-fpm.sock|fcgi://localhost"
+    SetHandler "proxy:unix:${ROOT}/run/php-fpm-${phpOf(p)}.sock|fcgi://localhost"
   </FilesMatch>`;
     return `<VirtualHost 127.0.0.1:${P.apache}>\n${body}\n</VirtualHost>` +
       (SETTINGS.https ? `\n<VirtualHost 127.0.0.1:${P.apacheHttps}>\n${body}
@@ -185,9 +253,9 @@ const SERVICES = {
       `--port=${P.mariadb}`, '--bind-address=127.0.0.1',
       `--log-error=${ROOT}/logs/mariadb-error.log`, '--user=user'] },
   php: { label:'PHP-FPM', version:CFG.versions.php, port:null, size:CFG.sizes.php,
-    cmd: () => [path.join(APT,'usr/sbin/php-fpm8.4'),
-      '--fpm-config', path.join(ROOT,'config/php-fpm.conf'),
-      '-c', path.join(ROOT,'config/php.ini'), '--nodaemonize'] },
+    cmd: () => [PHP_VERSIONS[activePhp()].fpm,
+      '--fpm-config', path.join(ROOT,`config/php-fpm-${activePhp()}.conf`),
+      '-c', path.join(ROOT,`config/php-${activePhp()}.ini`), '--nodaemonize'] },
   nginx: { label:'Nginx', version:CFG.versions.nginx, port:P.nginx, size:CFG.sizes.nginx,
     cmd: () => [path.join(APT,'usr/sbin/nginx'), '-c', path.join(ROOT,'config/nginx.conf'),
       '-p', ROOT, '-g', 'daemon off;'] },
@@ -309,7 +377,7 @@ async function restartWebIfRunning() {
 // folder project baru/hilang -> cert + hosts + config otomatis
 let lastProjSig = '';
 async function watchProjects() {
-  const sig = projects().map(p=>p.folder+':'+p.domain+':'+p.server).join('|');
+  const sig = projects().map(p=>p.folder+':'+p.domain+':'+p.server+':'+(p.php||'')+':'+p.type).join('|');
   if (!lastProjSig) { lastProjSig = sig; return; }
   if (sig === lastProjSig) return;
   lastProjSig = sig;
@@ -378,11 +446,280 @@ async function dbBackup(db) {
   return { ok:true, file:'data/backup/'+path.basename(file), bytes:dump.length };
 }
 
+
+// ---------- Fase 3: FPM per versi + aplikasi Node ----------
+function neededPhpVersions() {
+  const set = new Set([activePhp()]);
+  for (const p of projects()) if (p.type!=='node') set.add(phpOf(p));
+  return [...set].filter(phpInstalled);
+}
+async function startFpm(v) {
+  if (fpmChildren[v] && !fpmChildren[v].killed) return { ok:true, msg:'sudah berjalan' };
+  genConfigs();
+  const sock = path.join(ROOT,`run/php-fpm-${v}.sock`);
+  try { fs.rmSync(sock,{force:true}); } catch {}
+  const child = spawn(PHP_VERSIONS[v].fpm,
+    ['--fpm-config', path.join(ROOT,`config/php-fpm-${v}.conf`),
+     '-c', path.join(ROOT,`config/php-${v}.ini`), '--nodaemonize'],
+    { env: ENV, cwd: ROOT });
+  fpmChildren[v] = child;
+  const lf = fs.createWriteStream(path.join(ROOT,'logs',`php-fpm-${v}.log`), {flags:'a'});
+  child.stdout.pipe(lf); child.stderr.pipe(lf);
+  child.on('exit', (code,sig) => { log('php', `PHP-FPM ${v} berhenti (code=${code} signal=${sig||'-'})`);
+    if (fpmChildren[v]===child) delete fpmChildren[v]; });
+  const t0 = Date.now();
+  while (Date.now()-t0 < 15000) {
+    if (fs.existsSync(sock) && fpmChildren[v]) { log('php',`PHP-FPM ${PHP_VERSIONS[v].version} berjalan (socket php-fpm-${v})`); return {ok:true,msg:'berjalan'}; }
+    if (!fpmChildren[v]) break;
+    await sleep(250);
+  }
+  return { ok:false, msg:`PHP-FPM ${v} gagal menyala. Cek logs/php-fpm-${v}.log` };
+}
+async function stopFpm(v) {
+  const child = fpmChildren[v];
+  if (!child) return { ok:true, msg:'sudah mati' };
+  child.kill('SIGTERM');
+  const t0 = Date.now();
+  while (fpmChildren[v] && Date.now()-t0 < 8000) await sleep(200);
+  if (fpmChildren[v]) { try { child.kill('SIGKILL'); } catch {} await sleep(400); }
+  return { ok:true, msg:'mati' };
+}
+async function ensureFpmForProjects() {
+  if (!Object.keys(fpmChildren).length) return; // service PHP mati: jangan nyalakan sendiri
+  for (const v of neededPhpVersions()) await startFpm(v);
+}
+async function switchPhpVersion(v) {
+  if (!PHP_VERSIONS[v] || !phpInstalled(v)) return { ok:false, msg:'versi PHP '+v+' belum terpasang' };
+  SETTINGS.phpVersion = v; saveSettings(); genConfigs(); writeShims();
+  if (Object.keys(fpmChildren).length) { await startFpm(v); await restartWebIfRunning(); }
+  log('php', `versi PHP aktif diganti ke ${PHP_VERSIONS[v].version}`);
+  return { ok:true, msg:'PHP aktif sekarang '+PHP_VERSIONS[v].version, phpVersion:v };
+}
+async function setProjectPhp(folder, v) {
+  const proj = projects().find(p=>p.folder===folder);
+  if (!proj) return { ok:false, msg:'project tidak ditemukan' };
+  if (v && (!PHP_VERSIONS[v] || !phpInstalled(v))) return { ok:false, msg:'versi PHP belum terpasang' };
+  const file = path.join(ROOT,'www',folder,'larvagon.json');
+  let meta = {}; try { meta = JSON.parse(fs.readFileSync(file,'utf8')); } catch {}
+  if (v) meta.php = v; else delete meta.php;
+  fs.writeFileSync(file, JSON.stringify(meta,null,2)+'\n');
+  genConfigs();
+  if (Object.keys(fpmChildren).length) { await ensureFpmForProjects(); await restartWebIfRunning(); }
+  lastProjSig = projects().map(p=>p.folder+':'+p.domain+':'+p.server+':'+(p.php||'')+':'+p.type).join('|');
+  log('php', `project ${folder} memakai PHP ${v ? PHP_VERSIONS[v].version : 'aktif global ('+PHP_VERSIONS[activePhp()].version+')'}`);
+  return { ok:true, msg:'PHP project '+folder+' = '+(v||'global') };
+}
+function startNodeApp(folder) {
+  const proj = projects().find(p=>p.folder===folder && p.type==='node');
+  if (!proj) return { ok:false, msg:'project Node tidak ditemukan' };
+  if (nodeApps[folder] && !nodeApps[folder].killed) return { ok:true, msg:'sudah berjalan' };
+  const child = spawn(path.join(ROOT,'bin/node/bin/node'), ['server.js'],
+    { cwd: path.join(ROOT,'www',folder), env: { ...larvagonEnv(), PORT:String(proj.port) } });
+  nodeApps[folder] = child;
+  const lf = fs.createWriteStream(path.join(ROOT,'logs',`node-${folder}.log`), {flags:'a'});
+  child.stdout.pipe(lf); child.stderr.pipe(lf);
+  child.on('exit', (code,sig) => { log('node', `${folder} berhenti (code=${code} signal=${sig||'-'})`);
+    if (nodeApps[folder]===child) delete nodeApps[folder]; });
+  log('node', `${folder} dinyalakan di port ${proj.port}`);
+  return { ok:true, msg:'berjalan di port '+proj.port };
+}
+async function stopNodeApp(folder) {
+  const child = nodeApps[folder];
+  if (!child) return { ok:true, msg:'sudah mati' };
+  child.kill('SIGTERM'); await sleep(600);
+  if (nodeApps[folder]) { try { child.kill('SIGKILL'); } catch {} }
+  return { ok:true, msg:'mati' };
+}
+
+// ---------- Fase 3: terminal web ----------
+function runTerminal(folder, command) {
+  return new Promise(resolve => {
+    const proj = projects().find(p=>p.folder===folder);
+    if (!proj) return resolve({ ok:false, msg:'project tidak ditemukan' });
+    const cmd = String(command||'').trim();
+    if (!cmd) return resolve({ ok:false, msg:'perintah kosong' });
+    if (cmd.length > 500) return resolve({ ok:false, msg:'perintah terlalu panjang (maks 500 karakter)' });
+    const child = spawn('/bin/bash', ['-c', cmd],
+      { cwd: path.join(ROOT,'www',folder), env: larvagonEnv() });
+    let out = '', done = false;
+    const cap = d => { if (out.length < 65536) out += String(d).slice(0, 65536-out.length); };
+    child.stdout.on('data', cap); child.stderr.on('data', cap);
+    const timer = setTimeout(() => { if (!done) { try{child.kill('SIGKILL');}catch{}
+      out += '\n[Larvagon] perintah dihentikan: lewat batas 30 detik.'; } }, 30000);
+    child.on('error', e => { if (!done) { done=true; clearTimeout(timer);
+      resolve({ ok:false, msg:String(e.message||e), output:out }); } });
+    child.on('close', code => { if (!done) { done=true; clearTimeout(timer);
+      log('terminal', `${folder}$ ${cmd.slice(0,80)} -> exit ${code}`);
+      resolve({ ok:true, exitCode:code, output:out || '(tidak ada output)' }); } });
+  });
+}
+
+// ---------- Fase 3: Quick App ----------
+const TEMPLATES = [
+  { id:'php', name:'PHP Kosong', stack:'PHP · MariaDB', desc:'index.php + database siap, domain .test + HTTPS otomatis.' },
+  { id:'wordpress', name:'WordPress', stack:'PHP · MariaDB', desc:'WordPress terbaru, wp-config terisi database Larvagon.' },
+  { id:'laravel', name:'Laravel', stack:'PHP · Composer', desc:'composer create-project laravel/laravel, database MariaDB.' },
+  { id:'node', name:'Node.js', stack:'Node · Bun siap', desc:'Server Node kecil di port sendiri, langsung jalan.' },
+];
+function phpIndex(name, db) {
+  return `<?php
+$db = '${db}';
+$pesan = '(database belum menjawab)';
+try {
+    $pdo = new PDO('mysql:host=127.0.0.1;port=${P.mariadb};dbname=' . $db, 'root', '');
+    $pesan = $pdo->query('SELECT isi FROM pesan WHERE id=1')->fetchColumn();
+} catch (Throwable $e) { $pesan = 'ERROR DB: ' . $e->getMessage(); }
+header('Content-Type: text/html; charset=utf-8');
+?>
+<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${name}.test</title>
+<style>body{font-family:system-ui,sans-serif;background:#f4f8f5;color:#16241b;display:grid;place-items:center;min-height:100vh;margin:0}
+.card{background:#fff;border:1px solid #e0eae2;border-radius:18px;padding:28px 32px;max-width:560px}
+h1{margin:0 0 6px;font-size:24px}.g{color:#15803d;font-weight:800}code{background:#eef4ef;padding:2px 7px;border-radius:6px}</style></head>
+<body><div class="card">
+<h1>Project <span class="g">${name}</span> jalan!</h1>
+<p>Domain: <code><?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? '-') ?></code></p>
+<p>Web server: <code><?= htmlspecialchars($_SERVER['SERVER_SOFTWARE'] ?? '-') ?></code></p>
+<p>PHP: <code><?= PHP_VERSION ?></code> (dieksekusi PHP-FPM Larvagon)</p>
+<p>Hasil query MariaDB database <code><?= $db ?></code>:</p>
+<p class="g"><?= htmlspecialchars((string)$pesan) ?></p>
+</div></body></html>
+`;
+}
+async function quickCreate(name, template, server) {
+  name = String(name||'').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9-]{1,30}$/.test(name))
+    return { ok:false, msg:'Nama project: huruf kecil, angka, strip; mulai huruf; 2-31 karakter.' };
+  if (!TEMPLATES.find(t=>t.id===template)) return { ok:false, msg:'template tidak dikenal' };
+  const dir = path.join(ROOT,'www',name);
+  if (fs.existsSync(dir)) return { ok:false, msg:'folder www/'+name+' sudah ada' };
+  const srv = server === 'apache' ? 'apache' : 'nginx';
+  const db = name.replace(/-/g,'_');
+  log('quickapp', `membuat project ${name} dari template ${template}...`);
+  try {
+    if (template === 'php') {
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(path.join(dir,'index.php'), phpIndex(name, db));
+      fs.writeFileSync(path.join(dir,'larvagon.json'), JSON.stringify(
+        { name, domain:name+'.test', server:srv, stack:'PHP · '+(srv==='apache'?'Apache':'Nginx'), db },null,2)+'\n');
+    } else if (template === 'wordpress') {
+      const tar = path.join(ROOT,'bin/cache/wordpress-latest.tar.gz');
+      if (!fs.existsSync(tar)) return { ok:false, msg:'cache WordPress belum ada di bin/cache' };
+      fs.mkdirSync(dir,{recursive:true});
+      await run('tar', ['-xzf', tar, '-C', dir, '--strip-components=1']);
+      const salt = () => crypto.randomBytes(32).toString('hex');
+      fs.writeFileSync(path.join(dir,'wp-config.php'),
+`<?php
+define( 'DB_NAME', '${db}' );
+define( 'DB_USER', 'root' );
+define( 'DB_PASSWORD', '' );
+define( 'DB_HOST', '127.0.0.1:${P.mariadb}' );
+define( 'DB_CHARSET', 'utf8mb4' );
+define( 'DB_COLLATE', '' );
+define( 'AUTH_KEY', '${salt()}' );
+define( 'SECURE_AUTH_KEY', '${salt()}' );
+define( 'LOGGED_IN_KEY', '${salt()}' );
+define( 'NONCE_KEY', '${salt()}' );
+define( 'AUTH_SALT', '${salt()}' );
+define( 'SECURE_AUTH_SALT', '${salt()}' );
+define( 'LOGGED_IN_SALT', '${salt()}' );
+define( 'NONCE_SALT', '${salt()}' );
+$table_prefix = 'wp_';
+define( 'WP_DEBUG', false );
+if ( ! defined( 'ABSPATH' ) ) define( 'ABSPATH', __DIR__ . '/' );
+require_once ABSPATH . 'wp-settings.php';
+`);
+      fs.writeFileSync(path.join(dir,'larvagon.json'), JSON.stringify(
+        { name, domain:name+'.test', server:srv, stack:'WordPress · PHP', db },null,2)+'\n');
+    } else if (template === 'laravel') {
+      fs.mkdirSync(path.join(ROOT,'data/composer-home'),{recursive:true});
+      const out = await new Promise((res,rej) => {
+        const c = spawn(path.join(ROOT,'bin/shims/composer'),
+          ['create-project','laravel/laravel',dir,'--no-interaction','--prefer-dist'],
+          { env: larvagonEnv(), cwd: ROOT });
+        let o=''; c.stdout.on('data',d=>o+=d); c.stderr.on('data',d=>o+=d);
+        const t = setTimeout(()=>{ try{c.kill('SIGKILL');}catch{} rej(new Error('composer create-project lewat 10 menit')); }, 600000);
+        c.on('error',e=>{clearTimeout(t);rej(e);});
+        c.on('close',code=>{clearTimeout(t);
+          fs.writeFileSync(path.join(ROOT,'logs',`quickapp-${name}.log`), o);
+          code===0?res(o):rej(new Error(o.slice(-800)));});
+      });
+      log('quickapp', 'composer selesai: ' + out.split('\n').filter(Boolean).slice(-2).join(' | '));
+      const envFile = path.join(dir,'.env');
+      let env = fs.readFileSync(envFile,'utf8');
+      env = env.replace(/^DB_CONNECTION=.*/m,'DB_CONNECTION=mysql')
+               .replace(/^#?\s*DB_HOST=.*/m,'DB_HOST=127.0.0.1')
+               .replace(/^#?\s*DB_PORT=.*/m,'DB_PORT='+P.mariadb)
+               .replace(/^#?\s*DB_DATABASE=.*/m,'DB_DATABASE='+db)
+               .replace(/^#?\s*DB_USERNAME=.*/m,'DB_USERNAME=root')
+               .replace(/^#?\s*DB_PASSWORD=.*/m,'DB_PASSWORD=')
+               .replace(/^APP_URL=.*/m,'APP_URL=http://'+name+'.test');
+      fs.writeFileSync(envFile, env);
+      fs.writeFileSync(path.join(dir,'larvagon.json'), JSON.stringify(
+        { name, domain:name+'.test', server:srv, stack:'Laravel · PHP', db, docroot:'public' },null,2)+'\n');
+    } else if (template === 'node') {
+      const used = new Set(projects().map(p=>p.port).filter(Boolean));
+      let port = 3100; while (used.has(port) || await portOpen(port)) port++;
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(path.join(dir,'package.json'), JSON.stringify(
+        { name, version:'1.0.0', private:true, scripts:{ start:'node server.js' } },null,2)+'\n');
+      fs.writeFileSync(path.join(dir,'server.js'),
+`const http = require('http');
+const port = process.env.PORT || ${port};
+http.createServer((req,res) => {
+  res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
+  res.end('<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${name}</title>' +
+    '<style>body{font-family:system-ui,sans-serif;background:#f4f8f5;color:#16241b;display:grid;place-items:center;min-height:100vh;margin:0}' +
+    '.card{background:#fff;border:1px solid #e0eae2;border-radius:18px;padding:28px 32px}h1{margin:0 0 6px}.g{color:#15803d;font-weight:800}' +
+    'code{background:#eef4ef;padding:2px 7px;border-radius:6px}</style></head><body><div class="card">' +
+    '<h1>Project <span class="g">${name}</span> jalan!</h1>' +
+    '<p>Node: <code>' + process.version + '</code> di port <code>' + port + '</code> (Larvagon Quick App)</p>' +
+    '</div></body></html>');
+}).listen(port, '127.0.0.1', () => console.log('${name} jalan di http://127.0.0.1:' + port));
+`);
+      fs.writeFileSync(path.join(dir,'hello.js'),
+`console.log('Halo dari ${name}! Runtime:', typeof Bun !== 'undefined' ? 'Bun ' + Bun.version : 'Node ' + process.version);
+`);
+      fs.writeFileSync(path.join(dir,'larvagon.json'), JSON.stringify(
+        { name, domain:name+'.test', server:'node', stack:'Node.js', type:'node', port },null,2)+'\n');
+    }
+  } catch (e) {
+    log('quickapp', 'gagal membuat '+name+': '+(e.message||e));
+    try { fs.rmSync(dir,{recursive:true,force:true}); } catch {}
+    return { ok:false, msg:'Gagal membuat project (folder parsial dibersihkan, detail di logs/quickapp-'+name+'.log): '+String(e.message||e).slice(-400) };
+  }
+  // sinkronisasi Fase 2: cert + hosts + config + database
+  try {
+    await ensureCerts();
+    if (SETTINGS.hostsSync) await syncHosts();
+    genConfigs();
+    if (children.mariadb && template!=='node') { try { await seedDatabases(); } catch(e) { log('quickapp','seed DB gagal: '+(e.message||e)); } }
+    await ensureFpmForProjects();
+    await restartWebIfRunning();
+    if (template==='laravel' && children.mariadb) {
+      try { await runTerminal(name, 'php artisan migrate --force'); } catch {}
+    }
+    if (template==='node') { startNodeApp(name); await sleep(800); }
+  } catch (e) { log('quickapp','sinkronisasi sesudah buat gagal: '+(e.message||e)); }
+  lastProjSig = projects().map(p=>p.folder+':'+p.domain+':'+p.server+':'+(p.php||'')+':'+p.type).join('|');
+  const proj = projects().find(p=>p.folder===name);
+  log('quickapp', `project ${name} siap: ${proj ? proj.httpUrl : ''}`);
+  return { ok:true, msg:'Project '+name+' siap', project:proj };
+}
+
 async function startService(name) {
   const svc = SERVICES[name];
+  if (name === 'php') {
+    delete errors[name]; genConfigs(); writeShims();
+    for (const v of neededPhpVersions()) {
+      const r = await startFpm(v);
+      if (!r.ok) { errors[name] = r.msg; return r; }
+    }
+    return { ok:true, msg:'berjalan' };
+  }
   if (children[name] && !children[name].killed) return { ok:true, msg:'sudah berjalan' };
   delete errors[name];
   genConfigs();
+  if (svc.port && await portOpen(svc.port)) await waitPort(svc.port, false, 6000);
   if (svc.port && await portOpen(svc.port)) {
     errors[name] = `Port ${svc.port} sudah dipakai proses lain. Matikan aplikasi itu atau ganti port di larvagon.json.`;
     log(name, errors[name]);
@@ -410,7 +747,7 @@ async function startService(name) {
       if (!children[name]) break;
       await sleep(300);
     } }
-  else { await sleep(1200); up = fs.existsSync(path.join(ROOT,'run/php-fpm.sock')) && !!children[name]; }
+  else { await sleep(1200); up = !!children[name]; }
   if (!up) {
     errors[name] = `${svc.label} gagal menyala. Cek logs/${name}.log`;
     log(name, errors[name]);
@@ -423,6 +760,10 @@ async function startService(name) {
 }
 
 async function stopService(name) {
+  if (name === 'php') {
+    for (const v of Object.keys(fpmChildren)) await stopFpm(v);
+    return { ok:true, msg:'mati' };
+  }
   const child = children[name];
   if (!child) return { ok:true, msg:'sudah mati' };
   log(name, 'mematikan...');
@@ -437,12 +778,15 @@ async function status() {
   const svcs = {};
   for (const name of ORDER) {
     const svc = SERVICES[name];
-    const alive = !!children[name];
+    const alive = name==='php' ? Object.keys(fpmChildren).length>0 : !!children[name];
     const answering = svc.port ? await portOpen(svc.port)
-      : fs.existsSync(path.join(ROOT,'run/php-fpm.sock')) && alive;
-    svcs[name] = { label:svc.label, version:svc.version, port:svc.port, size:svc.size,
+      : fs.existsSync(path.join(ROOT,`run/php-fpm-${activePhp()}.sock`)) && alive;
+    svcs[name] = { label:svc.label,
+      version: name==='php' ? PHP_VERSIONS[activePhp()].version : svc.version,
+      port:svc.port, size:svc.size,
       running: alive && answering, alive, answering, error: errors[name] || null,
-      pid: alive ? children[name].pid : null };
+      pid: name==='php' ? (fpmChildren[activePhp()] ? fpmChildren[activePhp()].pid : null)
+                        : (alive ? children[name].pid : null) };
   }
   const registered = hostsBlockDomains();
   return { services: svcs, projects: projects(), logs: logBuf.slice(-40),
@@ -450,6 +794,15 @@ async function status() {
     hosts: { enabled: !!SETTINGS.hostsSync, registered: registered || [], blockPresent: registered !== null },
     https: { enabled: !!SETTINGS.https, caExists: fs.existsSync(path.join(CERT_DIR,'ca.crt')),
              nginxPort: P.nginxHttps, apachePort: P.apacheHttps },
+    phpVersion: activePhp(),
+    phpVersions: Object.entries(PHP_VERSIONS).map(([v,pv]) => ({
+      id:v, version:pv.version, installed:phpInstalled(v), active:v===activePhp(),
+      running:!!fpmChildren[v] })),
+    runtimes: {
+      node: { version:(CFG.versions&&CFG.versions.node)||'-', installed:fs.existsSync(path.join(ROOT,'bin/node/bin/node')) },
+      bun: { version:(CFG.versions&&CFG.versions.bun)||'-', installed:fs.existsSync(path.join(ROOT,'bin/bun/bun')) },
+      composer: { version:(CFG.versions&&CFG.versions.composer)||'-', installed:fs.existsSync(path.join(ROOT,'bin/composer/composer.phar')) } },
+    templates: TEMPLATES,
     ports: P, ramMB: Math.round(process.memoryUsage().rss/1048576),
     binaryMB: CFG.binaryMB, downloadMB: CFG.downloadMB };
 }
@@ -483,8 +836,8 @@ const server = http.createServer(async (req, res) => {
       const [, , action, name] = url.pathname.split('/');
       if (action === 'start' && SERVICES[name]) return json(await startService(name));
       if (action === 'stop' && SERVICES[name]) return json(await stopService(name));
-      if (action === 'start-all') { const r={}; for (const n of ORDER) r[n]=await startService(n); return json(r); }
-      if (action === 'stop-all') { const r={}; for (const n of [...ORDER].reverse()) r[n]=await stopService(n); return json(r); }
+      if (action === 'start-all') { const r={}; for (const n of ORDER) r[n]=await startService(n); for (const p of projects()) if (p.type==='node') startNodeApp(p.folder); return json(r); }
+      if (action === 'stop-all') { const r={}; for (const f of Object.keys(nodeApps)) await stopNodeApp(f); for (const n of [...ORDER].reverse()) r[n]=await stopService(n); return json(r); }
       if (action === 'settings' && (name==='hosts' || name==='https')) {
         const body = await readBody(req);
         const on = !!body.on;
@@ -497,6 +850,27 @@ const server = http.createServer(async (req, res) => {
         try { if (on) await ensureCerts(); genConfigs(); await restartWebIfRunning();
           return json({ ok:true, msg: on?'HTTPS lokal aktif':'HTTPS lokal mati', settings:SETTINGS }); }
         catch(e) { return json({ ok:false, msg:String(e.message||e), settings:SETTINGS }); }
+      }
+      if (action === 'php' && name === 'version') {
+        const body = await readBody(req);
+        return json(await switchPhpVersion(String(body.version||'')));
+      }
+      if (action === 'project' && name === 'php') {
+        const body = await readBody(req);
+        return json(await setProjectPhp(String(body.folder||''), body.version ? String(body.version) : null));
+      }
+      if (action === 'terminal') {
+        const body = await readBody(req);
+        return json(await runTerminal(String(body.project||''), body.command));
+      }
+      if (action === 'quickapp') {
+        const body = await readBody(req);
+        return json(await quickCreate(body.name, body.template, body.server));
+      }
+      if (action === 'node' && (name==='start' || name==='stop')) {
+        const body = await readBody(req);
+        return json(name==='start' ? startNodeApp(String(body.folder||''))
+                                   : await stopNodeApp(String(body.folder||'')));
       }
       if (action === 'sync-hosts') {
         try { return json(await syncHosts()); }
@@ -517,8 +891,8 @@ const server = http.createServer(async (req, res) => {
       const folder = url.pathname.split('/')[2];
       const p = projects().find(x => x.folder === folder);
       if (!p) { res.writeHead(404); return res.end('project tidak ditemukan'); }
-      const port = p.server === 'apache' ? P.apache : P.nginx;
-      const proxy = http.request({ host:'127.0.0.1', port, path:'/', headers:{ Host:p.domain } }, pr => {
+      const port = p.type==='node' ? p.port : (p.server === 'apache' ? P.apache : P.nginx);
+      const proxy = http.request({ host:'127.0.0.1', port, path:'/', headers:{ Host:p.type==='node' ? '127.0.0.1' : p.domain } }, pr => {
         res.writeHead(pr.statusCode, {'Content-Type': pr.headers['content-type']||'text/html; charset=utf-8'});
         pr.pipe(res);
       });
@@ -531,16 +905,17 @@ const server = http.createServer(async (req, res) => {
 server.listen(P.ui, '127.0.0.1', async () => {
   log('larvagon', `UI berjalan di http://127.0.0.1:${P.ui}`);
   try { await ensureCerts(); } catch(e) { log('https','gagal membuat sertifikat: '+(e.message||e)); }
-  genConfigs();
+  genConfigs(); writeShims();
   if (SETTINGS.hostsSync) {
     try { await syncHosts(); } catch(e) { log('hosts','sinkronisasi hosts gagal (butuh izin admin/sudo): '+(e.message||e)); }
   }
-  lastProjSig = projects().map(p=>p.folder+':'+p.domain+':'+p.server).join('|');
+  lastProjSig = projects().map(p=>p.folder+':'+p.domain+':'+p.server+':'+(p.php||'')+':'+p.type).join('|');
   setInterval(watchProjects, 3000);
   if (process.argv.includes('--start-all')) {
     for (const n of ORDER) await startService(n);
+    for (const p of projects()) if (p.type==='node') startNodeApp(p.folder);
     log('larvagon', 'Start All selesai');
   }
 });
-process.on('SIGTERM', async () => { for (const n of [...ORDER].reverse()) await stopService(n); process.exit(0); });
-process.on('SIGINT', async () => { for (const n of [...ORDER].reverse()) await stopService(n); process.exit(0); });
+process.on('SIGTERM', async () => { for (const f of Object.keys(nodeApps)) await stopNodeApp(f); for (const n of [...ORDER].reverse()) await stopService(n); process.exit(0); });
+process.on('SIGINT', async () => { for (const f of Object.keys(nodeApps)) await stopNodeApp(f); for (const n of [...ORDER].reverse()) await stopService(n); process.exit(0); });

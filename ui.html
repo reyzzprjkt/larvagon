@@ -51,6 +51,11 @@ td{padding:12px 10px;border-bottom:1px solid #edf3ee}td b{display:block}td small
 .t{background:#fff;border:1.5px solid #e0eae2;border-radius:16px;padding:16px}
 .t .ic{width:40px;height:40px;border-radius:12px;font-size:15px;margin-bottom:10px}
 .t b{font-size:14.5px;display:block}.t p{font-size:12px;color:#7a8f80;line-height:1.55;margin-top:3px;font-weight:550}
+.t.sel{border-color:#16a34a;box-shadow:0 0 0 3px #dcf2e3}
+.inp{border:1.5px solid #d7e5da;border-radius:11px;padding:10px 13px;font-size:13.5px;font-weight:600;background:#fff;color:#16241b}
+label.fl{display:block;font-size:12px;font-weight:800;color:#687c6e;margin:0 0 6px;text-transform:uppercase;letter-spacing:.4px}
+.chip{border:1.5px solid #21452d;background:#16301f;color:#b7d8bf;border-radius:999px;padding:6px 13px;font-family:Consolas,monospace;font-size:12px;cursor:pointer}
+select.mini{appearance:none}
 </style></head><body>
 <div class="app">
 <aside class="side">
@@ -58,12 +63,14 @@ td{padding:12px 10px;border-bottom:1px solid #edf3ee}td b{display:block}td small
 <nav class="nav" id="nav">
 <a data-p="dashboard" class="on">▦ Dashboard</a>
 <a data-p="project">▤ Project</a>
+<a data-p="quickapp">✦ Quick App</a>
 <a data-p="service">⚙ Service</a>
+<a data-p="terminal">⌘ Terminal</a>
 <a data-p="database">⛁ Database</a>
 <a data-p="log">☰ Log</a>
 <a data-p="pengaturan">⚒ Pengaturan</a>
 </nav>
-<div class="sidefoot"><b>Portable, satu folder</b><br>www · bin · data · logs<br>Windows &amp; Linux turunan Debian.<br>Fase 2 — hosts, HTTPS, database.</div>
+<div class="sidefoot"><b>Portable, satu folder</b><br>www · bin · data · logs<br>Windows &amp; Linux turunan Debian.<br>Fase 3 — PHP multi-versi, Node/Bun, Quick App.</div>
 </aside>
 <main class="main">
 <div class="head"><div><h1 id="title">Dashboard</h1><p id="subtitle">Semua server lokalmu, nyala dalam sekali klik.</p></div><div class="sp"></div>
@@ -88,7 +95,38 @@ td{padding:12px 10px;border-bottom:1px solid #edf3ee}td b{display:block}td small
 <section class="page" id="page-service">
 <div class="card"><h2>Service terpasang</h2><p class="sub">Binary portable di folder bin/ — diunduh sekali saat setup, bukan dibundel di installer.</p>
 <table><tr><th>Service</th><th>Port</th><th>Ukuran unduhan</th><th>Status</th><th></th></tr><tbody id="svcTable"></tbody></table></div>
+<div class="grid"><div class="card"><h2>Versi PHP</h2><p class="sub">Ganti versi aktif global, atau kunci per project di halaman Project. Dua versi bisa jalan barengan.</p>
+<div id="phpVersions"></div><div class="err" id="phpErr"></div></div>
+<div class="card"><h2>Runtime portable</h2><p class="sub">Di bin/, siap di PATH terminal Larvagon (source ./larvagon-env.sh).</p>
+<div id="runtimeRows"></div></div></div>
 <div class="note" id="svcNote"></div>
+</section>
+
+
+<section class="page" id="page-quickapp">
+<div class="tpl" id="tplCards" style="grid-template-columns:repeat(4,1fr)"></div>
+<div class="card" style="margin-top:15px"><h2>Buat project baru</h2>
+<p class="sub">Folder www/ + domain .test + HTTPS + database dibuat otomatis. Laravel diunduh via Composer, bisa beberapa menit.</p>
+<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+<div><label class="fl">Nama project</label><input class="inp" id="qaName" placeholder="mis. tokobaru" style="width:220px"></div>
+<div id="qaServerWrap"><label class="fl">Web server</label>
+<select class="inp" id="qaServer"><option value="nginx">Nginx</option><option value="apache">Apache</option></select></div>
+<button class="btn" id="qaCreate">Buat Project</button>
+</div>
+<div class="err" id="qaErr"></div><div id="qaResult" style="margin-top:10px;font-size:13.5px;font-weight:650"></div></div>
+<div class="note">Nama: huruf kecil, angka, strip — jadi domain <b>namaproject.test</b>. Project yang sudah ada tidak ditimpa.</div>
+</section>
+
+<section class="page" id="page-terminal">
+<div class="card"><h2>Terminal Larvagon</h2>
+<p class="sub">Perintah jalan di folder project terpilih dengan PATH Larvagon: php (versi aktif), composer, node, npm, bun. Batas 30 detik per perintah, hanya dari UI lokal ini.</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+<div><label class="fl">Project</label><select class="inp" id="termProject"></select></div>
+<div style="flex:1;min-width:260px"><label class="fl">Perintah</label>
+<input class="inp" id="termCmd" placeholder="mis. node -v" style="width:100%;font-family:Consolas,monospace"></div>
+<button class="btn" id="termRun">Jalankan</button></div>
+<div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px" id="termChips"></div>
+<div class="log" id="termOut" style="min-height:220px;max-height:460px">$ siap. Pilih project, ketik perintah, Jalankan.</div></div>
 </section>
 
 <section class="page" id="page-log">
@@ -135,6 +173,8 @@ document.querySelectorAll('#nav a').forEach(a=>a.onclick=()=>{
   $('subtitle').textContent={dashboard:'Semua server lokalmu, nyala dalam sekali klik.',
     project:'Semua project di folder www/, masing-masing dengan domain dan stack sendiri.',
     service:'Pasang, ganti versi, dan nyalakan hanya yang kamu pakai.',
+    quickapp:'Project baru sekali klik — folder, domain, HTTPS, database otomatis.',
+    terminal:'php, composer, node, npm, bun siap di PATH, per folder project.',
     database:'Database semua project, backup satu klik, dan editor tabel ringan.',
     log:'Log semua service dalam satu tempat.',
     pengaturan:'Atur domain .test, HTTPS lokal, dan port Larvagon.'}[a.dataset.p];
@@ -166,14 +206,36 @@ async function refresh(){
   $('projSub').textContent='Folder di www/ — domain .test '+(S.hosts.enabled?'terdaftar di file hosts ('+S.hosts.registered.join(', ')+')':'belum disinkronkan ke hosts')+(S.https.enabled?', HTTPS lokal aktif.':', HTTPS lokal mati.');
   $('projRows').innerHTML=S.projects.map(p=>`
    <div class="row"><b>${esc(p.name)}<small>${esc(p.httpsUrl||p.httpUrl)} · ${esc(p.stack)} · ${esc(p.server)}</small></b>
-   <span class="pill ${p.https?'':'off'}">${p.https?'HTTPS':'HTTP'}</span>
+   ${p.type==='node'
+     ? `<span class="pill ${p.nodeRunning?'':'off'}">${p.nodeRunning?'Node jalan':'Node mati'}</span>`
+     : `<span class="pill">PHP ${esc(p.php||S.phpVersion)}${p.php?'':' (global)'}</span>
+        <span class="pill ${p.https?'':'off'}">${p.https?'HTTPS':'HTTP'}</span>`}
    <button class="mini" onclick="showFolder('${esc(p.folder)}')">Folder</button>
    <a class="mini green" href="/preview/${esc(p.folder)}" target="_blank">Buka</a></div>`).join('');
   $('projCards').innerHTML=S.projects.map(p=>`
-   <div class="t"><div class="ic" style="background:${p.server==='apache'?'#d22128':'#009639'}">${p.server==='apache'?'A':'N'}</div>
+   <div class="t"><div class="ic" style="background:${p.type==='node'?'#3c873a':p.server==='apache'?'#d22128':'#009639'}">${p.type==='node'?'⬢':p.server==='apache'?'A':'N'}</div>
    <b>${esc(p.name)}</b><p>${esc(p.httpsUrl||p.httpUrl)}<br>${esc(p.stack)} · ${esc(p.server)}${p.db?' · database '+esc(p.db):''}</p>
-   <div style="margin-top:13px;display:flex;gap:7px"><a class="mini green" href="/preview/${esc(p.folder)}" target="_blank">Buka</a>
-   <button class="mini" onclick="showFolder('${esc(p.folder)}')">Folder</button></div></div>`).join('');
+   <div style="margin-top:13px;display:flex;gap:7px;flex-wrap:wrap"><a class="mini green" href="/preview/${esc(p.folder)}" target="_blank">Buka</a>
+   <button class="mini" onclick="showFolder('${esc(p.folder)}')">Folder</button>
+   ${p.type==='node'
+     ? `<button class="mini ${p.nodeRunning?'':'green'}" onclick="toggleNode('${esc(p.folder)}',${p.nodeRunning?1:0})">${p.nodeRunning?'Matikan Node':'Jalankan Node'}</button>`
+     : `<select class="mini" title="Versi PHP project ini" onchange="setProjPhp('${esc(p.folder)}',this.value)">
+        <option value="" ${!p.php?'selected':''}>PHP global (${esc(S.phpVersion)})</option>
+        ${S.phpVersions.filter(v=>v.installed).map(v=>`<option value="${v.id}" ${p.php===v.id?'selected':''}>PHP ${v.id}</option>`).join('')}
+        </select>`}
+   </div></div>`).join('');
+  $('phpVersions').innerHTML=S.phpVersions.map(v=>`
+   <div class="row"><b>PHP ${esc(v.version)}<small>${v.installed?'terpasang portable di bin/':'belum terpasang'}${v.running?' · FPM berjalan':''}</small></b>
+   ${v.active?'<span class="pill">Aktif global</span>'
+     : v.installed?`<button class="mini green" onclick="switchPhp('${v.id}')">Pakai Versi Ini</button>`
+     : '<span class="pill off">Belum ada</span>'}</div>`).join('');
+  $('runtimeRows').innerHTML=[['Node.js',S.runtimes.node],['Bun',S.runtimes.bun],['Composer',S.runtimes.composer]]
+   .map(([n,r])=>`<div class="row"><b>${n} ${esc(r.version)}<small>portable di bin/</small></b>
+   <span class="pill ${r.installed?'':'off'}">${r.installed?'Siap':'Belum ada'}</span></div>`).join('');
+  const tp=$('termProject'); const cur=tp.value;
+  tp.innerHTML=S.projects.map(p=>`<option value="${esc(p.folder)}">${esc(p.folder)}</option>`).join('');
+  if(cur && S.projects.find(p=>p.folder===cur)) tp.value=cur;
+  renderTemplates();
   $('svcTable').innerHTML=svcs.map(([n,s])=>`
    <tr><td><b>${esc(s.label)} ${esc(s.version)}</b><small>portable di bin/apt-root</small></td>
    <td>${s.port||'socket'}</td><td>${esc(s.size)}</td>
@@ -195,6 +257,45 @@ async function refresh(){
   $('logBox').textContent=logs; $('logFull').textContent=logs;
   $('logBox').scrollTop=1e9; $('logFull').scrollTop=1e9;
 }
+
+let qaTemplate='php';
+const TPL_ICON={php:['php','#777bb4'],wordpress:['W','#21759b'],laravel:['L','#ff2d20'],node:['⬢','#3c873a']};
+window.renderTemplates=()=>{ if(!S) return;
+  $('tplCards').innerHTML=S.templates.map(t=>`
+   <div class="t ${qaTemplate===t.id?'sel':''}" style="cursor:pointer" onclick="pickTpl('${t.id}')">
+   <div class="ic" style="background:${TPL_ICON[t.id][1]}">${TPL_ICON[t.id][0]}</div>
+   <b>${esc(t.name)}</b><p><b style="display:inline;font-size:12px">${esc(t.stack)}</b><br>${esc(t.desc)}</p></div>`).join('');
+  $('qaServerWrap').style.display = qaTemplate==='node' ? 'none' : 'block'; };
+window.pickTpl=id=>{ qaTemplate=id; renderTemplates(); };
+$('qaCreate').onclick=async()=>{ $('qaErr').textContent=''; $('qaResult').textContent='';
+  const name=$('qaName').value.trim();
+  if(!name){ $('qaErr').textContent='Isi nama project dulu.'; return; }
+  $('qaCreate').disabled=true; $('qaCreate').textContent='Membuat...';
+  const r=await postJson('/api/quickapp',{name,template:qaTemplate,server:$('qaServer').value});
+  $('qaCreate').disabled=false; $('qaCreate').textContent='Buat Project';
+  if(!r.ok){ $('qaErr').textContent=r.msg; return; }
+  $('qaResult').innerHTML='Project <b>'+esc(r.project.folder)+'</b> siap: <a href="/preview/'+esc(r.project.folder)+'" target="_blank">'+esc(r.project.httpsUrl||r.project.httpUrl)+'</a>';
+  await refresh(); };
+window.switchPhp=async v=>{ $('phpErr').textContent='';
+  const r=await postJson('/api/php/version',{version:v});
+  if(!r.ok) $('phpErr').textContent=r.msg; await refresh(); };
+window.setProjPhp=async(folder,v)=>{ const r=await postJson('/api/project/php',{folder,version:v||null});
+  if(!r.ok) alert(r.msg); await refresh(); };
+window.toggleNode=async(folder,running)=>{ const r=await postJson('/api/node/'+(running?'stop':'start'),{folder});
+  if(!r.ok) alert(r.msg); await refresh(); };
+const CHIPS=['php -v','node -v','npm -v','bun -v','composer --version','ls -la'];
+$('termChips').innerHTML=CHIPS.map(c=>`<button class="chip" onclick="runChip('${c}')">${c}</button>`).join('');
+window.runChip=c=>{ $('termCmd').value=c; runTerm(); };
+window.runTerm=async()=>{ const cmd=$('termCmd').value.trim(); if(!cmd) return;
+  const proj=$('termProject').value;
+  $('termOut').textContent+='\n\n$ ('+proj+') '+cmd+'\n...';
+  $('termRun').disabled=true;
+  const r=await postJson('/api/terminal',{project:proj,command:cmd});
+  $('termRun').disabled=false;
+  $('termOut').textContent=$('termOut').textContent.replace(/\n\.\.\.$/,'')+'\n'+(r.output||r.msg||'')+(r.exitCode!==undefined?'\n[exit '+r.exitCode+']':'');
+  $('termOut').scrollTop=1e9; };
+$('termRun').onclick=runTerm;
+$('termCmd').addEventListener('keydown',e=>{ if(e.key==='Enter') runTerm(); });
 async function postJson(path,body){ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}); return r.json(); }
 $('hostsToggle').onclick=async()=>{ $('setErr').textContent=''; const r=await postJson('/api/settings/hosts',{on:!S.settings.hostsSync});
   if(!r.ok) $('setErr').textContent=r.msg; await refresh(); };

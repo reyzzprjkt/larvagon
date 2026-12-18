@@ -11,7 +11,14 @@ config/
 fase1-backup/
 fase1-proof/
 fase2-proof/
+fase3-proof/
+fase3-sizes.txt
+*.bak
 node_modules/
+vendor/
+# Hasil Quick App yang berupa unduhan/generate (punya .env/kredensial lokal)
+www/qwp/
+www/qlaravel/
 *.key
 *.pem
 *.sql

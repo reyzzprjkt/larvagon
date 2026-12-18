@@ -11,14 +11,21 @@
     "nginx": "1.26.3",
     "apache": "2.4.72",
     "php": "8.4.29",
-    "mariadb": "11.8.9"
+    "mariadb": "11.8.9",
+    "php83": "8.3.38",
+    "node": "v26.15.1",
+    "bun": "1.4.5",
+    "composer": "2.11.4"
   },
   "sizes": {
     "nginx": "\u00b10,6 MB",
     "apache": "\u00b11,4 MB",
     "php": "\u00b11,9 MB",
-    "mariadb": "\u00b114 MB"
+    "mariadb": "\u00b114 MB",
+    "php83": "\u00b15,6 MB",
+    "node": "\u00b133 MB",
+    "bun": "\u00b149 MB"
   },
-  "downloadMB": 28,
-  "binaryMB": 227
+  "downloadMB": 130,
+  "binaryMB": 668
 }

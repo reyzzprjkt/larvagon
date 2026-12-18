@@ -1,0 +1,7 @@
+{
+  "name": "qphp",
+  "domain": "qphp.test",
+  "server": "nginx",
+  "stack": "PHP · Nginx",
+  "db": "qphp"
+}
