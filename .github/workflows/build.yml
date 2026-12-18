@@ -1,0 +1,66 @@
+# Larvagon Fase 4 — build installer Windows + Linux di CI.
+# CATATAN JUJUR: workflow ini belum pernah jalan. Installer Windows
+# (.msi/.exe NSIS) baru terbukti setelah workflow ini sukses di GitHub
+# dan hasilnya dites di Windows beneran. Jangan klaim Windows jalan
+# sebelum itu.
+name: Build Larvagon
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependensi Linux (Tauri)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev build-essential file patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@v2
+
+      # Core server.js dikompilasi jadi satu binary sidecar (tanpa Node
+      # terpisah di mesin user). Ukuran terukur di lab: lihat README Fase 4.
+      - name: Kompilasi core (Bun)
+        shell: bash
+        run: |
+          mkdir -p desktop/src-tauri/binaries
+          bun build --compile --minify server.js \
+            --outfile "desktop/src-tauri/binaries/larvagon-core-${{ matrix.target }}${{ runner.os == 'Windows' && '.exe' || '' }}"
+
+      - name: Build Tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          # Kunci signing updater: simpan sebagai secret repo, JANGAN commit.
+          # Kunci privat dibuat di lab Rizqi (backup wajib, seperti keystore IDDM).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          # Release hanya dibuat saat tag v* dan setelah Rizqi setuju;
+          # build manual (workflow_dispatch) hanya menghasilkan artifact.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('Larvagon {0}', github.ref_name) || '' }}
+          releaseDraft: true
+          prerelease: false
