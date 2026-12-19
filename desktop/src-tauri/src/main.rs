@@ -5,10 +5,11 @@
 // binary server diunduh setup.js ke folder data itu saat pertama jalan.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{
@@ -42,17 +43,57 @@ fn resource_dir(app: &tauri::AppHandle) -> PathBuf {
         .unwrap_or_else(|_| std::env::current_exe().unwrap().parent().unwrap().to_path_buf())
 }
 
-fn core_binary(res: &PathBuf) -> PathBuf {
+// Log shell ke <data>/logs/shell.log: di Windows shell GUI tidak punya
+// konsol, jadi eprintln hilang — kegagalan spawn core wajib berjejak file
+// (pelajaran tes CI Windows pertama: UI diam 120 dtk tanpa bukti apa pun).
+fn shell_log(data: &PathBuf, msg: &str) {
+    let dir = data.join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("shell.log")) {
+        let _ = writeln!(f, "[shell] {msg}");
+    }
+    eprintln!("[shell] {msg}");
+}
+
+// Tauri resource_dir di Windows bisa berprefix verbatim \\?\ — buang supaya
+// path yang diteruskan ke core (env LARVAGON_RES) bersih untuk Node/Bun.
+fn clean(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest.to_string())
+    } else {
+        p
+    }
+}
+
+fn core_candidates(res: &PathBuf) -> Vec<PathBuf> {
     let name = if cfg!(windows) { "larvagon-core.exe" } else { "larvagon-core" };
-    for cand in [
+    let triple = if cfg!(windows) {
+        "larvagon-core-x86_64-pc-windows-msvc.exe"
+    } else {
+        "larvagon-core-x86_64-unknown-linux-gnu"
+    };
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| res.clone());
+    vec![
         res.join(name),
-        std::env::current_exe().unwrap().parent().unwrap().join(name),
-    ] {
+        exe_dir.join(name),
+        res.join("binaries").join(name),
+        exe_dir.join("binaries").join(name),
+        res.join(triple),
+        exe_dir.join(triple),
+    ]
+}
+
+fn core_binary(res: &PathBuf) -> PathBuf {
+    for cand in core_candidates(res) {
         if cand.exists() {
             return cand;
         }
     }
-    res.join(name)
+    res.join(if cfg!(windows) { "larvagon-core.exe" } else { "larvagon-core" })
 }
 
 fn seed_data_dir(res: &PathBuf, data: &PathBuf) {
@@ -103,21 +144,46 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Core(Mutex::new(None)))
         .setup(|app| {
-            let res = resource_dir(app.handle());
-            let data = data_dir();
+            let res = clean(resource_dir(app.handle()));
+            let data = clean(data_dir());
             seed_data_dir(&res, &data);
+            shell_log(&data, &format!("mulai: res={} data={}", res.display(), data.display()));
 
             // nyalakan core bila belum jalan (mis. dari sesi sebelumnya)
             if !port_open() {
-                let child = Command::new(core_binary(&res))
-                    .env("LARVAGON_ROOT", &data)
+                let core = core_binary(&res);
+                shell_log(&data, &format!(
+                    "core={} ada={} kandidat={:?}",
+                    core.display(), core.exists(),
+                    core_candidates(&res).iter().map(|p| p.display().to_string()).collect::<Vec<_>>()
+                ));
+                // stdout/stderr core ke file: crash core tidak boleh diam
+                let log_file = OpenOptions::new().create(true).append(true)
+                    .open(data.join("logs/core.log")).ok();
+                let mut cmd = Command::new(&core);
+                cmd.env("LARVAGON_ROOT", &data)
                     .env("LARVAGON_RES", &res)
                     .current_dir(&data)
-                    .spawn();
-                match child {
-                    Ok(c) => *app.state::<Core>().0.lock().unwrap() = Some(c),
-                    Err(e) => eprintln!("Larvagon: gagal menyalakan core: {e}"),
+                    .stdin(Stdio::null());
+                if let Some(f) = log_file {
+                    if let Ok(f2) = f.try_clone() {
+                        cmd.stdout(Stdio::from(f)).stderr(Stdio::from(f2));
+                    }
                 }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                }
+                match cmd.spawn() {
+                    Ok(c) => {
+                        shell_log(&data, &format!("core menyala pid={}", c.id()));
+                        *app.state::<Core>().0.lock().unwrap() = Some(c);
+                    }
+                    Err(e) => shell_log(&data, &format!("GAGAL menyalakan core {}: {e}", core.display())),
+                }
+            } else {
+                shell_log(&data, "core sudah jalan (port 3790 terbuka), tidak spawn baru");
             }
 
             // tunggu UI core siap lalu arahkan jendela ke sana
@@ -142,8 +208,16 @@ fn main() {
             let stop = MenuItem::with_id(app, "stop", "Stop All", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Keluar (hentikan service)", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &start, &stop, &quit])?;
-            let _tray = TrayIconBuilder::with_id("larvagon-tray")
-                .icon(app.default_window_icon().unwrap().clone())
+            // tray gagal (ikon/sesi) tidak boleh membunuh aplikasi + core
+            let tray_icon = match app.default_window_icon() {
+                Some(i) => i.clone(),
+                None => {
+                    shell_log(&data, "ikon default tidak ada, tray dilewati");
+                    return Ok(());
+                }
+            };
+            let tray_result = TrayIconBuilder::with_id("larvagon-tray")
+                .icon(tray_icon)
                 .tooltip("Larvagon")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -188,7 +262,12 @@ fn main() {
                         }
                     }
                 })
-                .build(app)?;
+                .build(app);
+            match tray_result {
+                // TrayIcon harus tetap hidup selama aplikasi jalan
+                Ok(t) => std::mem::forget(t),
+                Err(e) => shell_log(&data, &format!("tray gagal dibuat (aplikasi tetap jalan): {e}")),
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

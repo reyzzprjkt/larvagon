@@ -49,6 +49,18 @@ const ENV = WIN
 
 for (const d of ['www','bin','data','logs','config','run']) fs.mkdirSync(path.join(ROOT,d), {recursive:true});
 
+// Jejak boot + crash ke file: di Windows core jalan tanpa konsol terlihat,
+// kegagalan startup tidak boleh diam (tes CI Windows pertama: UI tidak
+// menjawab 120 dtk dan tidak ada satu pun log yang terkumpul).
+function bootLog(msg) {
+  try { fs.appendFileSync(path.join(ROOT,'logs/core-boot.log'),
+    `${new Date().toISOString()} ${msg}\n`); } catch {}
+  console.log('[boot] ' + msg);
+}
+bootLog(`core mulai platform=${process.platform} exec=${process.execPath} ROOT=${ROOT} RES=${RES} port=${P.ui}`);
+process.on('uncaughtException', e => { bootLog('UNCAUGHT: ' + (e && e.stack || e)); process.exit(1); });
+process.on('unhandledRejection', e => { bootLog('UNHANDLED REJECTION: ' + (e && e.stack || e)); });
+
 const logBuf = [];
 function log(svc, msg) {
   const line = `${new Date().toTimeString().slice(0,8)} [${svc}] ${String(msg).trim()}`;
@@ -1000,7 +1012,18 @@ function readBody(req) {
   return new Promise(res => { let d=''; req.on('data',c=>d+=c);
     req.on('end',()=>{ try { res(JSON.parse(d||'{}')); } catch { res({}); } }); });
 }
-const UI = fs.readFileSync(fs.existsSync(path.join(ROOT,'ui.html')) ? path.join(ROOT,'ui.html') : path.join(RES,'ui.html'), 'utf8');
+// ui.html hilang/salah path tidak boleh membunuh core sebelum listen:
+// sajikan halaman darurat yang menyebut path yang dicari (bukti di layar).
+const UI = (() => {
+  for (const f of [path.join(ROOT,'ui.html'), path.join(RES,'ui.html')]) {
+    try { const html = fs.readFileSync(f, 'utf8'); bootLog('ui.html dari ' + f); return html; } catch {}
+  }
+  bootLog(`ui.html TIDAK DITEMUKAN di ROOT=${ROOT} RES=${RES}`);
+  return '<!doctype html><html lang="id"><meta charset="utf-8"><title>Larvagon</title>' +
+    '<body style="font-family:system-ui;background:#0d2818;color:#eafff1;padding:2em">' +
+    '<h1>🐛 Larvagon core jalan, ui.html tidak ditemukan</h1><p>ROOT=' + ROOT +
+    '<br>RES=' + RES + '</p><p>Cek logs/core-boot.log di folder data Larvagon.</p></body></html>';
+})();
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const json = (o, code=200) => { res.writeHead(code, {'Content-Type':'application/json'}); res.end(JSON.stringify(o)); };
@@ -1102,7 +1125,9 @@ const server = http.createServer(async (req, res) => {
 if (process.argv.includes('--setup')) {
   if (!setupMod) { console.error('setup.js tidak ditemukan'); process.exit(1); }
   setupMod.runSetup().then(r => process.exit(r.ok ? 0 : 1));
-} else server.listen(P.ui, '127.0.0.1', async () => {
+} else {
+  server.on('error', e => bootLog('SERVER ERROR: ' + (e && e.stack || e)));
+  server.listen(P.ui, '127.0.0.1', async () => {
   log('larvagon', `UI berjalan di http://127.0.0.1:${P.ui}`);
   try { await ensureCerts(); } catch(e) { log('https','gagal membuat sertifikat: '+(e.message||e)); }
   genConfigs(); writeShims();
@@ -1116,6 +1141,7 @@ if (process.argv.includes('--setup')) {
     for (const p of projects()) if (p.type==='node') startNodeApp(p.folder);
     log('larvagon', 'Start All selesai');
   }
-});
+  });
+}
 process.on('SIGTERM', async () => { for (const f of Object.keys(nodeApps)) await stopNodeApp(f); for (const n of [...ORDER].reverse()) await stopService(n); process.exit(0); });
 process.on('SIGINT', async () => { for (const f of Object.keys(nodeApps)) await stopNodeApp(f); for (const n of [...ORDER].reverse()) await stopService(n); process.exit(0); });
