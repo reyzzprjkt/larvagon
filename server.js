@@ -328,15 +328,19 @@ http {
     // Windows: SetHandler "proxy:fcgi://127.0.0.1:<port>" menempelkan path
     // file berhuruf drive (C:/...) langsung ke URI proxy -> host terparse
     // rusak "DNS lookup failure for: 127.0.0.1:9084c:" (bug Apache 55345,
-    // terbukti tes CI Windows keempat). Pola benar: akhiri handler dengan
-    // '#' supaya path file jadi fragment (host/port bersih), backend
+    // terbukti tes CI Windows keempat). Akhiri '#' juga gagal di Apache
+    // 2.4.72 ini: 400 "URI cannot be parsed: fcgi://[127.0.0.1:9084#c:]/..."
+    // (tes kelima). mod_fcgid (jalur Laragon) TIDAK ada di zip Apache
+    // Lounge 2.4.72 (dicek isi zip: hanya mod_proxy_fcgi/mod_authnz_fcgi),
+    // jadi tetap proxy_fcgi: akhiri handler dengan '/' supaya path file
+    // jadi path URI (host/port bersih, terpisah dari huruf drive), backend
     // GENERIC (php-cgi bukan FPM, jangan prefix "proxy:fcgi://" di env),
     // dan SCRIPT_FILENAME ditetapkan eksplisit docroot+SCRIPT_NAME —
     // drive letter & spasi di path aman karena dikutip, port mengikuti
     // versi PHP project (9084/9083). ProxyPassMatch sengaja tidak dipakai:
     // ia melewati rewrite .htaccess (permalinks WordPress dsb).
     const handler = WIN
-      ? `    SetHandler "proxy:fcgi://127.0.0.1:${PHP_VERSIONS[phpOf(p)].port}#"
+      ? `    SetHandler "proxy:fcgi://127.0.0.1:${PHP_VERSIONS[phpOf(p)].port}/"
     ProxyFCGIBackendType GENERIC
     ProxyFCGISetEnvIf "true" SCRIPT_FILENAME "${docroot}%{reqenv:SCRIPT_NAME}"`
       : `    SetHandler "proxy:unix:${R}/run/php-fpm-${phpOf(p)}.sock|fcgi://localhost"`;
