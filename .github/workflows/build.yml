@@ -78,6 +78,7 @@ jobs:
           # run pertama gagal tanpa satu pun artifact tes (test-out kosong).
           $script:installDir = $null
           $script:uiOk = $false
+          $script:testOk = $false
           function Save-Diag {
             try {
               $d = @()
@@ -128,7 +129,29 @@ jobs:
                 $bmp.Save("$PWD/test-out/screenshot.png")
               } catch { $d += "screenshot gagal: $_" }
               $d | Out-File test-out/diag.txt
-            } catch { "Save-Diag gagal: $_" | Out-File test-out/diag-error.txt }
+              # Tes gagal: cetak diag + log service ke output langkah ini,
+              # biar penyebab terbaca dari log run tanpa unduh artifact
+              # (tes ketiga Apache gagal tapi log aslinya terkunci di artifact).
+              if (-not $script:testOk) {
+                Write-Host "===== DIAGNOSTIK TES GAGAL ====="
+                $d | ForEach-Object { Write-Host $_ }
+                foreach ($lf in 'apache.log','apache-error.log','nginx.log','nginx-error.log',
+                                'mariadb.log','mariadb-error.log','php.log','larvagon.log',
+                                'shell.log','core.log','core-boot.log') {
+                  $lp = "$env:APPDATA\larvagon\logs\$lf"
+                  if (Test-Path $lp) {
+                    Write-Host "----- logs/$lf (100 baris terakhir) -----"
+                    Get-Content $lp -Tail 100 -ErrorAction SilentlyContinue |
+                      ForEach-Object { Write-Host $_ }
+                  }
+                }
+                if (Test-Path test-out/status.json) {
+                  Write-Host "----- status.json -----"
+                  Get-Content test-out/status.json | ForEach-Object { Write-Host $_ }
+                }
+                Write-Host "===== AKHIR DIAGNOSTIK ====="
+              }
+            } catch { "Save-Diag gagal: $_" | Out-File test-out/diag-error.txt; Write-Host "Save-Diag gagal: $_" }
           }
           try {
           $setup = Get-ChildItem "desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
@@ -197,6 +220,7 @@ jobs:
             if ($https.Content -notmatch 'Halo dari MariaDB') { throw "HTTPS toko tidak memuat hasil query" }
             Write-Host "HTTPS toko.test OK"
           } catch { throw "HTTPS toko.test gagal: $_" }
+          $script:testOk = $true
           Write-Host "TES WINDOWS LULUS: install + setup + Start All + Nginx/Apache/PHP-CGI/MariaDB + HTTPS"
           } finally { Save-Diag }
 
