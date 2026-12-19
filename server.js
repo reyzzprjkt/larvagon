@@ -307,6 +307,9 @@ http {
 `);
   // Windows: MPM winnt bawaan binary Apache Lounge (bukan modul terpisah);
   // log_config/authn_core/authz_user dimuat eksplisit karena config ini mandiri.
+  // Mutex file: hanya Unix — binary Windows Apache Lounge hanya menerima
+  // mekanisme 'none'/'default' (terbukti dari strings libhttpd.dll; tes CI
+  // Windows ketiga Apache gagal menyala karena "Mutex file:..." ini).
   const mods = WIN
     ? ['authn_core','authz_core','authz_host','authz_user','dir','mime','proxy','proxy_fcgi',
        'rewrite','setenvif','env','headers','log_config','alias',
@@ -339,13 +342,13 @@ ServerName localhost
 PidFile "${R}/run/apache.pid"
 ErrorLog "${R}/logs/apache-error.log"
 Listen 127.0.0.1:${P.apache}
-${SETTINGS.https ? `Listen 127.0.0.1:${P.apacheHttps}
-SSLSessionCache "shmcb:${R}/run/ssl_scache(512000)"
+${SETTINGS.https ? `Listen 127.0.0.1:${P.apacheHttps}` : ''}
+${mods.map(m=>`LoadModule ${m}_module "${modDir}/mod_${m}.so"`).join('\n')}
+${SETTINGS.https ? `SSLSessionCache "shmcb:${R}/run/ssl_scache(512000)"
 SSLSessionCacheTimeout 300` : ''}
-Mutex "file:${R}/run"
+${WIN ? 'Mutex default' : `Mutex "file:${R}/run"`}
 DefaultRuntimeDir "${R}/run"
 TypesConfig "${apacheMime}"
-${mods.map(m=>`LoadModule ${m}_module "${modDir}/mod_${m}.so"`).join('\n')}
 DirectoryIndex index.php index.html
 <Directory />
   Require all denied
