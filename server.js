@@ -3,6 +3,7 @@
 // Fase 2: hosts *.test, HTTPS lokal, database manager. Fase 3: multi-versi PHP
 // (global + per project), Node/Bun/Composer portable, terminal web, Quick App.
 // Fase 4: setup pertama jalan (setup.js), cek update, dibungkus Tauri.
+// Fase 6: Quick Add per komponen + profil Lite/Full + dua flavor installer.
 // Fase 5: jalur Windows (win32) — binary zip portable di bin/win + bin/php/<v>/win,
 // PHP lewat php-cgi FastCGI (PHP-FPM tidak ada di Windows). Runtime Windows
 // baru terbukti setelah tes otomatis CI jalan; jangan klaim sebelum itu.
@@ -14,7 +15,7 @@ const net = require('net');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 
-const APP_VERSION = '0.5.0';
+const APP_VERSION = '0.6.0';
 const WIN = process.platform === 'win32';
 // Path untuk config Nginx/Apache: keduanya menerima slash maju di Windows,
 // dan itu menghindari masalah escape backslash + spasi bila dikutip.
@@ -122,7 +123,8 @@ function killTree(child) {
   }
   try { child.kill('SIGTERM'); } catch {}
 }
-const activePhp = () => phpInstalled(SETTINGS.phpVersion) ? SETTINGS.phpVersion : '8.4';
+const activePhp = () => phpInstalled(SETTINGS.phpVersion) ? SETTINGS.phpVersion
+  : (phpInstalled('8.4') ? '8.4' : phpInstalled('8.3') ? '8.3' : SETTINGS.phpVersion);
 const phpOf = proj => (proj.php && phpInstalled(proj.php)) ? proj.php : activePhp();
 const fpmChildren = {};   // versi -> ChildProcess PHP-FPM
 const nodeApps = {};      // folder -> ChildProcess aplikasi Node
@@ -418,6 +420,15 @@ const SERVICES = {
          '-DFOREGROUND'] },
 };
 const ORDER = ['mariadb','php','nginx','apache'];
+// service -> komponen Quick Add yang memasangnya (php: versi aktif)
+const SVC_COMPONENT = { mariadb:'mariadb', nginx:'nginx', apache:'apache' };
+function svcInstalled(name) {
+  if (name === 'php') return phpInstalled('8.4') || phpInstalled('8.3');
+  if (!setupMod) return true;
+  const c = setupMod.components().find(x => x.id === SVC_COMPONENT[name]);
+  return c ? c.ok : true;
+}
+const svcComponentId = name => name === 'php' ? 'php-' + activePhp() : SVC_COMPONENT[name];
 const children = {};   // name -> ChildProcess
 const errors = {};     // name -> pesan error terakhir
 
@@ -722,6 +733,8 @@ function startNodeApp(folder) {
     { cwd: path.join(ROOT,'www',folder), env: { ...larvagonEnv(), PORT:String(proj.port) },
       windowsHide:true });
   nodeApps[folder] = child;
+  child.on('error', e => { log('node', folder + ' gagal jalan: ' + e.message + ' (Node terpasang? Quick Add di Pengaturan)');
+    if (nodeApps[folder]===child) delete nodeApps[folder]; });
   const lf = fs.createWriteStream(path.join(ROOT,'logs',`node-${folder}.log`), {flags:'a'});
   child.stdout.pipe(lf); child.stderr.pipe(lf);
   child.on('exit', (code,sig) => { log('node', `${folder} berhenti (code=${code} signal=${sig||'-'})`);
@@ -802,6 +815,14 @@ async function quickCreate(name, template, server) {
   const dir = path.join(ROOT,'www',name);
   if (fs.existsSync(dir)) return { ok:false, msg:'folder www/'+name+' sudah ada' };
   const srv = server === 'apache' ? 'apache' : 'nginx';
+  // template butuh komponennya terpasang (Quick Add di Pengaturan)
+  const compOk = id => !setupMod || (setupMod.components().find(c=>c.id===id)||{}).ok;
+  if (template === 'node' && !compOk('node'))
+    return { ok:false, msg:'Node.js belum terpasang — pasang lewat Pengaturan > Quick Add dulu.' };
+  if (template === 'laravel' && !compOk('composer'))
+    return { ok:false, msg:'Composer belum terpasang — pasang lewat Pengaturan > Quick Add dulu.' };
+  if (template !== 'node' && !svcInstalled('php'))
+    return { ok:false, msg:'PHP belum terpasang — pasang lewat Pengaturan > Quick Add dulu.' };
   const db = name.replace(/-/g,'_');
   log('quickapp', `membuat project ${name} dari template ${template}...`);
   try {
@@ -920,6 +941,12 @@ http.createServer((req,res) => {
 
 async function startService(name) {
   const svc = SERVICES[name];
+  if (!svcInstalled(name)) {
+    const msg = svc.label + ' belum terpasang — pasang lewat Pengaturan > Quick Add, lalu Start All lagi.';
+    errors[name] = msg; log(name, msg);
+    return { ok:false, skipped:true, msg };
+  }
+  delete errors[name];
   if (name === 'php') {
     delete errors[name]; genConfigs(); writeShims();
     for (const v of neededPhpVersions()) {
@@ -998,6 +1025,7 @@ async function status() {
       version: name==='php' ? PHP_VERSIONS[activePhp()].version : svc.version,
       port:svc.port, size:svc.size,
       running: alive && answering, alive, answering, error: errors[name] || null,
+      installed: svcInstalled(name), component: svcComponentId(name),
       pid: name==='php' ? (fpmChildren[activePhp()] ? fpmChildren[activePhp()].pid : null)
                         : (alive ? children[name].pid : null) };
   }
@@ -1020,7 +1048,8 @@ async function status() {
     appVersion: APP_VERSION,
     setup: setupMod ? setupMod.setupStatus() : null,
     ports: P, ramMB: Math.round(process.memoryUsage().rss/1048576),
-    binaryMB: CFG.binaryMB, downloadMB: CFG.downloadMB };
+    binaryMB: CFG.binaryMB,
+    downloadMB: setupMod ? Math.round(setupMod.components().filter(c=>c.ok).reduce((a,c)=>a+c.sizeMB,0)) : CFG.downloadMB };
 }
 
 // ---------- Fase 4: cek update (GitHub Releases) ----------
@@ -1093,12 +1122,40 @@ const server = http.createServer(async (req, res) => {
       if (action === 'setup' && name === 'run') {
         if (!setupMod) return json({ ok:false, msg:'setup.js tidak ditemukan' });
         if (setupMod.setupStatus().running) return json({ ok:false, msg:'setup sedang berjalan' });
-        setupMod.runSetup().then(r => log('setup', r.ok ? 'setup selesai' : 'setup gagal: ' + r.msg));
+        const body = await readBody(req);
+        const opts = Array.isArray(body.components) ? { components: body.components }
+          : { profile: body.profile };
+        setupMod.runSetup(opts).then(r => { log('setup', r.ok ? 'setup selesai' : 'setup gagal: ' + r.msg);
+          if (r.ok) { genConfigs(); writeShims(); } });
         return json({ ok:true, msg:'setup dimulai' });
+      }
+      if (action === 'components' && (name === 'install' || name === 'remove')) {
+        if (!setupMod) return json({ ok:false, msg:'setup.js tidak ditemukan' });
+        const body = await readBody(req);
+        const id = String(body.id || '');
+        if (name === 'install') {
+          if (setupMod.setupStatus().running) return json({ ok:false, msg:'setup sedang berjalan' });
+          setupMod.runSetup({ components: [id] }).then(r => {
+            log('setup', r.ok ? 'komponen ' + id + ' terpasang' : 'pasang ' + id + ' gagal: ' + r.msg);
+            if (r.ok) { genConfigs(); writeShims(); } });
+          return json({ ok:true, msg:'memasang ' + id + '...' });
+        }
+        // hapus: matikan service terkait dulu supaya file tidak terkunci
+        const svcOf = { mariadb:'mariadb', nginx:'nginx', apache:'apache' }[id];
+        if (svcOf && children[svcOf]) await stopService(svcOf);
+        if (id === 'php-8.4' || id === 'php-8.3') await stopFpm(id.slice(4));
+        if (id === 'node') for (const f of Object.keys(nodeApps)) await stopNodeApp(f);
+        const r = setupMod.removeComponent(id);
+        if (r.ok) { genConfigs(); writeShims(); }
+        return json(r);
       }
       if (action === 'start' && SERVICES[name]) return json(await startService(name));
       if (action === 'stop' && SERVICES[name]) return json(await stopService(name));
-      if (action === 'start-all') { const r={}; for (const n of ORDER) r[n]=await startService(n); for (const p of projects()) if (p.type==='node') startNodeApp(p.folder); return json(r); }
+      if (action === 'start-all') { const r={}; for (const n of ORDER) r[n]=await startService(n);
+        const skipped = ORDER.filter(n=>r[n].skipped);
+        if (skipped.length) log('larvagon', 'Start All melewati yang belum terpasang: ' + skipped.join(', ') + ' (pasang lewat Pengaturan > Quick Add)');
+        for (const p of projects()) if (p.type==='node') r['node:'+p.folder] = fs.existsSync(NODE_EXE) ? startNodeApp(p.folder) : { ok:false, skipped:true, msg:'Node.js belum terpasang — pasang lewat Pengaturan > Quick Add.' };
+        return json(r); }
       if (action === 'stop-all') { const r={}; for (const f of Object.keys(nodeApps)) await stopNodeApp(f); for (const n of [...ORDER].reverse()) r[n]=await stopService(n); return json(r); }
       if (action === 'settings' && (name==='hosts' || name==='https')) {
         const body = await readBody(req);
@@ -1166,7 +1223,8 @@ const server = http.createServer(async (req, res) => {
 });
 if (process.argv.includes('--setup')) {
   if (!setupMod) { console.error('setup.js tidak ditemukan'); process.exit(1); }
-  setupMod.runSetup().then(r => process.exit(r.ok ? 0 : 1));
+  const prof = (process.argv.find(a=>a.startsWith('--profile='))||'').split('=')[1];
+  setupMod.runSetup({ profile: prof }).then(r => process.exit(r.ok ? 0 : 1));
 } else {
   server.on('error', e => bootLog('SERVER ERROR: ' + (e && e.stack || e)));
   server.listen(P.ui, '127.0.0.1', async () => {
@@ -1178,6 +1236,14 @@ if (process.argv.includes('--setup')) {
   }
   lastProjSig = projects().map(p=>p.folder+':'+p.domain+':'+p.server+':'+(p.php||'')+':'+p.type).join('|');
   setInterval(watchProjects, 3000);
+  // Flavor Full: langsung setup semua komponen saat pertama jalan.
+  // Flavor Lite: user memilih profil/komponen di Pengaturan.
+  if (setupMod && setupMod.FLAVOR === 'full' && !setupMod.setupStatus().allComplete) {
+    log('setup', 'flavor Full: memasang semua komponen...');
+    setupMod.runSetup({ profile:'full' }).then(r => {
+      log('setup', r.ok ? 'setup Full selesai' : 'setup Full gagal: ' + r.msg);
+      if (r.ok) { genConfigs(); writeShims(); } });
+  }
   if (process.argv.includes('--start-all')) {
     for (const n of ORDER) await startService(n);
     for (const p of projects()) if (p.type==='node') startNodeApp(p.folder);

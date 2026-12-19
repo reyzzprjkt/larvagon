@@ -1,4 +1,4 @@
-# Larvagon — Fase 5
+# Larvagon — Fase 6
 
 ![Logo Larvagon](logo.png)
 
@@ -124,7 +124,7 @@ Dari source (butuh Node/Bun di mesin):
 
 ```bash
 cd larvagon
-node setup.js          # pertama kali: unduh binary portable ke bin/
+node setup.js --profile=lite   # atau --profile=full / --components=node,bun
 ./start.sh --start-all
 # UI: http://127.0.0.1:3790
 # Project: http://toko.test:8081  https://toko.test:8443
@@ -151,3 +151,27 @@ Diunduh saat dibutuhkan, tidak dibundel di installer:
 Catatan jujur: Node/Bun terpasang besar karena binary resmi memang segitu;
 binary PHP/web server masih mengandalkan sebagian library dasar template Debian lab,
 rilis beneran perlu closure dependensi penuh.
+
+## Fase 6 — Quick Add + dua flavor (Lite & Full)
+
+- **Quick Add komponen** (Pengaturan): pasang/hapus per komponen
+  (PHP 8.4, PHP 8.3, MariaDB, Nginx, Apache, Node, Bun, Composer) dengan
+  perkiraan ukuran unduhan per komponen. Hapus tidak menyentuh data
+  project/database; pasang lagi berarti unduh lagi (cache arsip dibuang,
+  kecuali cache .deb bersama di Linux).
+- **Profil setup pertama**: **Lite** = PHP 8.4 + MariaDB + Nginx + Apache
+  saja (Windows ±141 MB, Linux ±18 MB karena paket .deb berbagi library);
+  **Full** = semua komponen (Windows ±270 MB, Linux ±109 MB). Checkbox
+  per komponen juga bisa dipilih sendiri.
+- **Dua installer**: CI membangun **Larvagon-Lite** dan **Larvagon-Full**
+  untuk Windows + Linux. Flavor ditulis ke `flavor.json` (resource Tauri):
+  Lite membuka pilihan profil di Pengaturan, Full langsung memasang semua
+  komponen saat pertama jalan.
+- Service yang komponennya belum terpasang tampil "Belum terpasang" +
+  tombol Pasang; Start All melewatinya dengan pesan jelas.
+- Catatan Linux: Nginx/Apache/PHP 8.4/MariaDB berbagi library di
+  `bin/apt-root`, jadi pasang salah satunya memasang paket inti .deb itu;
+  hapus membuang binary + file khas komponennya.
+- Catatan rilis: saat tag `v*`, draft release dibuat dari job Lite saja
+  supaya nama aset dua flavor tidak tabrakan; aset Full diambil dari
+  artifact run dan diunggah manual ke release yang sama.

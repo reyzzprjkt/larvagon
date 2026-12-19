@@ -1,5 +1,8 @@
 'use strict';
-// Larvagon Fase 5 — setup pertama jalan: unduh binary portable ke bin/.
+// Larvagon Fase 6 — setup + Quick Add: unduh binary portable ke bin/ per
+// komponen (pasang/hapus satu-satu), profil Lite (PHP 8.4+MariaDB+Nginx+
+// Apache) vs Full (semua). Flavor installer (lite/full) dibaca dari
+// flavor.json bawaan installer / env LARVAGON_FLAVOR.
 // Tanpa dependency (Node/Bun bawaan). Idempotent: komponen yang sudah ada
 // dilewati, unduhan parsial (.part) dilanjutkan/diunduh ulang dengan aman.
 // Linux turunan Debian: paket .deb resmi Debian + sury.org (PHP 8.3),
@@ -23,6 +26,38 @@ const BIN = path.join(ROOT, 'bin');
 const STATUS_FILE = path.join(ROOT, 'data/setup-status.json');
 
 const WIN = process.platform === 'win32';
+function readFlavor() {
+  if (process.env.LARVAGON_FLAVOR) return process.env.LARVAGON_FLAVOR;
+  for (const d of [process.env.LARVAGON_RES, ROOT]) {
+    if (!d) continue;
+    try { return JSON.parse(fs.readFileSync(path.join(d, 'flavor.json'), 'utf8')).flavor || 'lite'; }
+    catch {}
+  }
+  return 'lite';
+}
+const FLAVOR = readFlavor() === 'full' ? 'full' : 'lite';
+// Perkiraan ukuran unduhan per komponen (MB), dari ukuran arsip resmi
+// yang diverifikasi di lab; Linux paket .deb berbagi library apt-root.
+const SIZES = WIN
+  ? { 'php-8.4':33.7, 'php-8.3':32.7, mariadb:92.5, nginx:2.0, apache:14.1, node:39.5, bun:51.9, composer:3.5 }
+  : { 'php-8.4':1.9, 'php-8.3':5.6, mariadb:14, nginx:0.6, apache:1.4, node:33, bun:49, composer:3.5 };
+const PROFILES = {
+  lite: ['php-8.4', 'mariadb', 'nginx', 'apache'],
+  full: ['php-8.4', 'php-8.3', 'mariadb', 'nginx', 'apache', 'node', 'bun', 'composer'],
+};
+const PROFILE_FILE = path.join(ROOT, 'data/setup-profile.json');
+function readSelection() {
+  try {
+    const j = JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8'));
+    if (Array.isArray(j.components) && j.components.length)
+      return { profile: j.profile || 'custom', components: j.components.filter(id => PROFILES.full.includes(id)) };
+  } catch {}
+  return { profile: FLAVOR, components: [...PROFILES[FLAVOR]] };
+}
+function saveSelection(sel) {
+  fs.mkdirSync(path.dirname(PROFILE_FILE), { recursive: true });
+  fs.writeFileSync(PROFILE_FILE, JSON.stringify(sel, null, 2) + '\n');
+}
 const VERSIONS = { node: 'v26.15.1', bun: '1.4.5', composer: '2.11.4',
   nginx: '1.26.3', apache: '2.4.72', mariadb: '11.8.9', php84: '8.4.29', php83: '8.3.38' };
 // sha256 terpin dari unduhan resmi yang diverifikasi di lab (nginx/apache
@@ -79,32 +114,50 @@ function log(msg) {
 function step(name) { state.step = name; saveState(); log(name); }
 
 const exists = p => fs.existsSync(path.join(ROOT, p));
+// Satu daftar komponen untuk dua platform. Windows: folder per komponen.
+// Linux: nginx/apache/php-8.4/mariadb berbagi library di bin/apt-root
+// (paket .deb Debian), jadi pasang salah satunya memasang paket inti itu;
+// hapus membuang binary + file khas komponennya, pasang lagi mengekstrak
+// ulang dari cache .deb. PHP 8.3/Node/Bun/Composer folder sendiri.
 function components() {
-  if (WIN) return [
-    ...WIN_PKGS.map(p => ({ id:p.id, label:p.label, ok:exists(p.check) })),
-    { id: 'node', label: 'Node.js ' + VERSIONS.node, ok: exists('bin/node/node.exe') },
-    { id: 'bun', label: 'Bun ' + VERSIONS.bun, ok: exists('bin/bun/bun.exe') },
-    { id: 'composer', label: 'Composer ' + VERSIONS.composer, ok: exists('bin/composer/composer.phar') },
+  const winPkg = id => WIN_PKGS.find(x => x.id === id);
+  const defs = WIN ? [
+    { id:'php-8.4', label:'PHP ' + VERSIONS.php84, check:winPkg('php84').check },
+    { id:'php-8.3', label:'PHP ' + VERSIONS.php83, check:winPkg('php83').check },
+    { id:'mariadb', label:'MariaDB ' + VERSIONS.mariadb, check:winPkg('mariadb').check },
+    { id:'nginx', label:'Nginx ' + VERSIONS.nginx, check:winPkg('nginx').check },
+    { id:'apache', label:'Apache ' + VERSIONS.apache, check:winPkg('apache').check },
+    { id:'node', label:'Node.js ' + VERSIONS.node, check:'bin/node/node.exe' },
+    { id:'bun', label:'Bun ' + VERSIONS.bun, check:'bin/bun/bun.exe' },
+    { id:'composer', label:'Composer ' + VERSIONS.composer, check:'bin/composer/composer.phar' },
+  ] : [
+    { id:'php-8.4', label:'PHP ' + VERSIONS.php84, check:'bin/apt-root/usr/sbin/php-fpm8.4' },
+    { id:'php-8.3', label:'PHP ' + VERSIONS.php83 + ' (sury.org)', check:'bin/php/8.3/root/usr/sbin/php-fpm8.3' },
+    { id:'mariadb', label:'MariaDB ' + VERSIONS.mariadb, check:'bin/apt-root/usr/sbin/mariadbd' },
+    { id:'nginx', label:'Nginx ' + VERSIONS.nginx, check:'bin/apt-root/usr/sbin/nginx' },
+    { id:'apache', label:'Apache ' + VERSIONS.apache, check:'bin/apt-root/usr/sbin/apache2' },
+    { id:'node', label:'Node.js ' + VERSIONS.node, check:'bin/node/bin/node' },
+    { id:'bun', label:'Bun ' + VERSIONS.bun, check:'bin/bun/bun' },
+    { id:'composer', label:'Composer ' + VERSIONS.composer, check:'bin/composer/composer.phar' },
   ];
-  return [
-    { id: 'apt', label: 'Nginx + Apache + PHP 8.4 + MariaDB (paket Debian)',
-      ok: exists('bin/apt-root/usr/sbin/nginx') && exists('bin/apt-root/usr/sbin/apache2') &&
-          exists('bin/apt-root/usr/sbin/php-fpm8.4') && exists('bin/apt-root/usr/sbin/mariadbd') &&
-          exists('bin/apt-root/etc/mime.types') },
-    { id: 'php83', label: 'PHP 8.3 (sury.org)', ok: exists('bin/php/8.3/root/usr/sbin/php-fpm8.3') },
-    { id: 'node', label: 'Node.js ' + VERSIONS.node, ok: exists('bin/node/bin/node') },
-    { id: 'bun', label: 'Bun ' + VERSIONS.bun, ok: exists('bin/bun/bun') },
-    { id: 'composer', label: 'Composer ' + VERSIONS.composer, ok: exists('bin/composer/composer.phar') },
-  ];
+  return defs.map(d => ({ ...d, ok: exists(d.check), sizeMB: SIZES[d.id],
+    lite: PROFILES.lite.includes(d.id) }));
 }
 function setupStatus() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(STATUS_FILE, 'utf8')); } catch {}
   const comps = components();
-  return { running: state.running || !!saved.running && comps.some(c => !c.ok) && false,
+  const sel = readSelection();
+  const wanted = comps.filter(c => sel.components.includes(c.id));
+  return { running: state.running, flavor: FLAVOR,
+           profile: sel.profile, selected: sel.components,
            step: state.step || saved.step || '', error: state.error || saved.error || null,
            totalMB: state.totalMB || saved.totalMB || 0,
-           components: comps, complete: comps.every(c => c.ok) };
+           components: comps,
+           profiles: Object.fromEntries(Object.entries(PROFILES).map(([k, ids]) =>
+             [k, { components: ids, sizeMB: Math.round(ids.reduce((a, id) => a + SIZES[id], 0)) }])),
+           complete: wanted.length > 0 && wanted.every(c => c.ok),
+           allComplete: comps.every(c => c.ok) };
 }
 
 function run(cmd, args, opts = {}) {
@@ -335,40 +388,61 @@ async function setupComposer() {
   } catch (e) { log('Composer: checksum tidak terverifikasi (' + e.message + ')'); }
 }
 
-async function runSetup() {
+// Pasang komponen terpilih saja. Tanpa argumen: profil flavor installer
+// (lite = inti saja, full = semua). {profile} atau {components:[id...]}.
+async function runSetup(opts = {}) {
   if (state.running) return { ok: false, msg: 'setup sedang berjalan' };
   if (process.platform !== 'linux' && !WIN)
     return { ok: false, msg: 'Setup binary otomatis saat ini untuk Windows + Linux turunan Debian. macOS menyusul.' };
+  let ids, profile;
+  if (Array.isArray(opts.components) && opts.components.length) {
+    ids = opts.components.filter(id => PROFILES.full.includes(id));
+    profile = opts.profile || 'custom';
+  } else {
+    profile = opts.profile === 'full' || opts.profile === 'lite' ? opts.profile : FLAVOR;
+    ids = [...PROFILES[profile]];
+  }
+  if (!ids.length) return { ok: false, msg: 'tidak ada komponen dipilih' };
   state = { running: true, step: 'Memulai setup', done: [], error: null, totalMB: 0, updatedAt: null };
   saveState();
   const t0 = Date.now();
   try {
     for (const d of ['bin/cache', 'data', 'logs', 'www', 'config', 'run'])
       fs.mkdirSync(path.join(ROOT, d), { recursive: true });
-    const comps = components();
-    const need = id => !comps.find(c => c.id === id).ok;
-    if (WIN) for (const pkg of WIN_PKGS) if (need(pkg.id)) await setupWinPkg(pkg);
-    if (!WIN && (need('apt') || need('php83'))) {
-      const opts = await aptSetup();
-      if (need('apt'))
-        await aptDownloadExtract(opts, APT_PKGS, path.join(BIN, 'debs'),
-          path.join(BIN, 'apt-root'), 'Nginx+Apache+PHP 8.4+MariaDB');
-      if (need('php83'))
-        // dependensi PHP 8.3 memakai library yang sama dari apt-root;
-        // yang diekstrak ke root 8.3 hanya paket php8.3-* itu sendiri
-        await aptDownloadExtract(opts, PHP83_PKGS, path.join(BIN, 'php/8.3/debs'),
-          path.join(BIN, 'php/8.3/root'), 'PHP 8.3', 'php8.3-');
+    const need = id => ids.includes(id) && !components().find(c => c.id === id).ok;
+    if (WIN) {
+      const idMap = { 'php-8.4':'php84', 'php-8.3':'php83' };
+      for (const pkg of WIN_PKGS)
+        if (need(Object.keys(idMap).find(k => idMap[k] === pkg.id) || pkg.id)) await setupWinPkg(pkg);
+    } else {
+      const coreIds = ['php-8.4', 'mariadb', 'nginx', 'apache'];
+      if (coreIds.some(need) || need('php-8.3')) {
+        const apt = await aptSetup();
+        if (coreIds.some(need))
+          await aptDownloadExtract(apt, APT_PKGS, path.join(BIN, 'debs'),
+            path.join(BIN, 'apt-root'), 'Nginx+Apache+PHP 8.4+MariaDB');
+        if (need('php-8.3'))
+          await aptDownloadExtract(apt, PHP83_PKGS, path.join(BIN, 'php/8.3/debs'),
+            path.join(BIN, 'php/8.3/root'), 'PHP 8.3', 'php8.3-');
+      }
     }
     if (need('node')) await setupNode();
     if (need('bun')) await setupBun();
     if (need('composer')) await setupComposer();
     const after = components();
     state.done = after.filter(c => c.ok).map(c => c.id);
-    const missing = after.filter(c => !c.ok);
+    const missing = after.filter(c => ids.includes(c.id) && !c.ok);
     if (missing.length) throw new Error('komponen belum lengkap: ' + missing.map(c => c.label).join(', '));
+    // pilihan tersimpan: profil = persis ids; pasang satuan menambah pilihan
+    if (profile === 'custom') {
+      const sel = readSelection();
+      saveSelection({ profile: sel.profile,
+        components: [...new Set([...sel.components, ...ids])] });
+    } else saveSelection({ profile, components: ids });
     state.step = 'Setup selesai';
-    log(`Setup selesai dalam ${Math.round((Date.now()-t0)/1000)} detik, total unduhan ±${state.totalMB.toFixed(1)} MB`);
-    return { ok: true, msg: 'Setup selesai', totalMB: Math.round(state.totalMB * 10) / 10,
+    log(`Setup (${profile}: ${ids.join(', ')}) selesai dalam ${Math.round((Date.now()-t0)/1000)} detik, total unduhan ±${state.totalMB.toFixed(1)} MB`);
+    return { ok: true, msg: 'Setup selesai', profile, components: ids,
+             totalMB: Math.round(state.totalMB * 10) / 10,
              seconds: Math.round((Date.now()-t0)/1000) };
   } catch (e) {
     state.error = e.message || String(e);
@@ -379,7 +453,48 @@ async function runSetup() {
   }
 }
 
-if (require.main === module) {
-  runSetup().then(r => { console.log(JSON.stringify(r)); process.exit(r.ok ? 0 : 1); });
+// Hapus satu komponen (Quick Add). Data user (data/mysql, www) TIDAK disentuh.
+// Cache arsip komponen ikut dibuang supaya ruang benar-benar bebas; pasang
+// lagi berarti unduh lagi (Linux: cache .deb bersama dipertahankan).
+const REMOVE_PATHS = WIN ? {
+  'php-8.4': ['bin/php/8.4'], 'php-8.3': ['bin/php/8.3'],
+  mariadb: ['bin/win/mariadb'], nginx: ['bin/win/nginx'], apache: ['bin/win/apache'],
+  node: ['bin/node'], bun: ['bin/bun'], composer: ['bin/composer'],
+} : {
+  'php-8.4': ['bin/apt-root/usr/sbin/php-fpm8.4', 'bin/apt-root/usr/bin/php8.4',
+              'bin/apt-root/usr/lib/php/20240924', 'bin/apt-root/etc/php/8.4'],
+  'php-8.3': ['bin/php/8.3/root'],
+  mariadb: ['bin/apt-root/usr/sbin/mariadbd', 'bin/apt-root/usr/bin/mariadb',
+            'bin/apt-root/usr/bin/mariadb-dump', 'bin/apt-root/usr/bin/mariadb-install-db'],
+  nginx: ['bin/apt-root/usr/sbin/nginx', 'bin/apt-root/etc/nginx'],
+  apache: ['bin/apt-root/usr/sbin/apache2', 'bin/apt-root/usr/lib/apache2',
+           'bin/apt-root/etc/apache2'],
+  node: ['bin/node'], bun: ['bin/bun'], composer: ['bin/composer'],
+};
+const REMOVE_CACHE = WIN ? {
+  'php-8.4':'php-8.4.29-nts-Win32-vs17-x64.zip', 'php-8.3':'php-8.3.38-nts-Win32-vs16-x64.zip',
+  mariadb:'mariadb-11.8.9-winx64.zip', nginx:'nginx-1.26.3.zip',
+  apache:'httpd-2.4.72-261209-Win64-VS18.zip',
+  node:'node-' + VERSIONS.node + '-win-x64.zip', bun:'bun-' + VERSIONS.bun + '.zip',
+} : { node:'node-' + VERSIONS.node + '-linux-x64.tar.xz', bun:'bun-' + VERSIONS.bun + '.zip' };
+function removeComponent(id) {
+  if (state.running) return { ok: false, msg: 'setup sedang berjalan, tunggu selesai' };
+  if (!PROFILES.full.includes(id)) return { ok: false, msg: 'komponen tidak dikenal: ' + id };
+  const comp = components().find(c => c.id === id);
+  if (!comp.ok) return { ok: true, msg: comp.label + ' memang belum terpasang' };
+  for (const rel of REMOVE_PATHS[id] || [])
+    fs.rmSync(path.join(ROOT, rel), { recursive: true, force: true });
+  if (REMOVE_CACHE[id]) fs.rmSync(path.join(BIN, 'cache', REMOVE_CACHE[id]), { force: true });
+  const sel = readSelection();
+  saveSelection({ profile: sel.profile, components: sel.components.filter(x => x !== id) });
+  log('Komponen dihapus: ' + comp.label + ' (data project/database tidak disentuh)');
+  return { ok: true, msg: comp.label + ' dihapus. Pasang lagi kapan saja lewat Quick Add.' };
 }
-module.exports = { runSetup, setupStatus, components };
+
+if (require.main === module) {
+  const prof = (process.argv.find(a => a.startsWith('--profile=')) || '').split('=')[1];
+  const comps = (process.argv.find(a => a.startsWith('--components=')) || '').split('=')[1];
+  runSetup(comps ? { components: comps.split(',') } : { profile: prof })
+    .then(r => { console.log(JSON.stringify(r)); process.exit(r.ok ? 0 : 1); });
+}
+module.exports = { runSetup, setupStatus, components, removeComponent, PROFILES, FLAVOR };

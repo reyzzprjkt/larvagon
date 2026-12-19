@@ -155,9 +155,9 @@ select.mini{appearance:none}
 <div class="row"><b>Sertifikat CA Larvagon<small>Unduh lalu pasang ke trust store biar browser percaya https://namaproject.test</small></b>
 <a class="mini green" href="/api/ca.crt">Unduh CA</a></div>
 <div class="err" id="setErr"></div></div>
-<div class="card"><h2>Binary &amp; setup pertama jalan</h2><p class="sub">Binary server diunduh sekali ke folder bin/ (tidak dibundel di installer), checksum diverifikasi.</p>
+<div class="card"><h2>Quick Add komponen</h2><p class="sub">Pasang hanya yang kamu pakai — binary diunduh per komponen ke bin/ (tidak dibundel di installer), checksum diverifikasi. Hapus komponen tidak menyentuh data project/database.</p>
+<div id="profileBox"></div>
 <div id="setupRows"></div>
-<div style="margin-top:10px"><button class="btn" id="setupRun">Jalankan Setup</button></div>
 <div class="err" id="setupErr"></div></div>
 <div class="card"><h2>Update</h2><p class="sub" id="verDesc">Versi Larvagon.</p>
 <div class="row"><b>Cek update<small>Memeriksa GitHub Releases reyzzprjkt/larvagon.</small></b>
@@ -207,8 +207,10 @@ async function refresh(){
   $('svcCards').innerHTML=svcs.map(([n,s])=>`
    <div class="s"><div class="top"><div class="ic" style="background:${ICON[n][1]}">${ICON[n][0]}</div>
    <b>${esc(s.label)} ${esc(s.version)}<small>${s.port?'Port '+s.port:'Socket php-fpm'}${s.pid?' · PID '+s.pid:''}</small></b>
-   <span class="pill ${s.running?'':'off'}">${s.running?'Berjalan':'Mati'}</span>
-   <button class="toggle ${s.running?'on':''}" onclick="toggleSvc('${n}')" title="Nyalakan/matikan ${esc(s.label)}"></button></div>
+   ${s.installed===false
+     ? `<span class="pill off">Belum terpasang</span><button class="mini green" onclick="installComp('${s.component}')">Pasang</button>`
+     : `<span class="pill ${s.running?'':'off'}">${s.running?'Berjalan':'Mati'}</span>
+   <button class="toggle ${s.running?'on':''}" onclick="toggleSvc('${n}')" title="Nyalakan/matikan ${esc(s.label)}"></button>`}</div>
    ${s.error?`<div class="err">${esc(s.error)}</div>`:''}</div>`).join('');
   const portOf=p=>p.server==='apache'?S.ports.apache:S.ports.nginx;
   $('projSub').textContent='Folder di www/ — domain .test '+(S.hosts.enabled?'terdaftar di file hosts ('+S.hosts.registered.join(', ')+')':'belum disinkronkan ke hosts')+(S.https.enabled?', HTTPS lokal aktif.':', HTTPS lokal mati.');
@@ -236,10 +238,10 @@ async function refresh(){
    <div class="row"><b>PHP ${esc(v.version)}<small>${v.installed?'terpasang portable di bin/':'belum terpasang'}${v.running?' · FPM berjalan':''}</small></b>
    ${v.active?'<span class="pill">Aktif global</span>'
      : v.installed?`<button class="mini green" onclick="switchPhp('${v.id}')">Pakai Versi Ini</button>`
-     : '<span class="pill off">Belum ada</span>'}</div>`).join('');
-  $('runtimeRows').innerHTML=[['Node.js',S.runtimes.node],['Bun',S.runtimes.bun],['Composer',S.runtimes.composer]]
-   .map(([n,r])=>`<div class="row"><b>${n} ${esc(r.version)}<small>portable di bin/</small></b>
-   <span class="pill ${r.installed?'':'off'}">${r.installed?'Siap':'Belum ada'}</span></div>`).join('');
+     : `<button class="mini green" onclick="installComp('php-${v.id}')">Pasang</button>`}</div>`).join('');
+  $('runtimeRows').innerHTML=[['Node.js','node',S.runtimes.node],['Bun','bun',S.runtimes.bun],['Composer','composer',S.runtimes.composer]]
+   .map(([n,id,r])=>`<div class="row"><b>${n} ${esc(r.version)}<small>portable di bin/</small></b>
+   ${r.installed?'<span class="pill">Siap</span>':`<button class="mini green" onclick="installComp('${id}')">Pasang</button>`}</div>`).join('');
   const tp=$('termProject'); const cur=tp.value;
   tp.innerHTML=S.projects.map(p=>`<option value="${esc(p.folder)}">${esc(p.folder)}</option>`).join('');
   if(cur && S.projects.find(p=>p.folder===cur)) tp.value=cur;
@@ -247,8 +249,10 @@ async function refresh(){
   $('svcTable').innerHTML=svcs.map(([n,s])=>`
    <tr><td><b>${esc(s.label)} ${esc(s.version)}</b><small>portable di bin/apt-root</small></td>
    <td>${s.port||'socket'}</td><td>${esc(s.size)}</td>
-   <td><span class="pill ${s.running?'':'off'}">${s.running?'Berjalan':'Mati'}</span>${s.error?`<div class="err">${esc(s.error)}</div>`:''}</td>
-   <td style="text-align:right"><button class="mini ${s.running?'':'green'}" onclick="toggleSvc('${n}')">${s.running?'Matikan':'Nyalakan'}</button></td></tr>`).join('');
+   <td>${s.installed===false?'<span class="pill off">Belum terpasang</span>':`<span class="pill ${s.running?'':'off'}">${s.running?'Berjalan':'Mati'}</span>`}${s.error?`<div class="err">${esc(s.error)}</div>`:''}</td>
+   <td style="text-align:right">${s.installed===false
+     ? `<button class="mini green" onclick="installComp('${s.component}')">Pasang</button>`
+     : `<button class="mini ${s.running?'':'green'}" onclick="toggleSvc('${n}')">${s.running?'Matikan':'Nyalakan'}</button>`}</td></tr>`).join('');
   $('svcNote').innerHTML=`Total unduhan semua binary <b>${S.downloadMB} MB</b> (terpasang ${S.binaryMB} MB) — jauh di bawah installer bundel ratusan MB. Service yang mati tidak makan RAM.`;
   $('hostsToggle').classList.toggle('on',!!S.settings.hostsSync);
   $('httpsToggle').classList.toggle('on',!!S.settings.https);
@@ -353,25 +357,54 @@ const hp=location.hash.replace('#','');
 if(hp){const a=document.querySelector(`#nav a[data-p="${hp}"]`); if(a) a.click();}
 refresh(); setInterval(()=>{ if(!busy) refresh(); },2500);
 
+let setupSel=null; // pilihan checkbox profil (null = ikuti server)
 function renderSetup(st){
   if(!st){ $('setupRows').innerHTML='<div class="row"><b>setup.js tidak ditemukan</b></div>'; return; }
-  $('setupRows').innerHTML = st.components.map(c=>
-    `<div class="row"><b>${esc(c.label)}<small>${c.ok?'terpasang':'belum terpasang'}</small></b><span class="pill ${c.ok?'on':'off'}">${c.ok?'Siap':'Belum'}</span></div>`).join('')
+  const lite=st.profiles.lite, full=st.profiles.full;
+  if(setupSel===null) setupSel=new Set(st.selected||lite.components);
+  const selMB=st.components.filter(c=>setupSel.has(c.id)&&!c.ok).reduce((a,c)=>a+c.sizeMB,0);
+  $('profileBox').innerHTML = st.complete ? '' : `
+   <div class="note" style="margin-bottom:12px"><b>Setup pertama — pilih yang mau dipasang.</b><br>
+   <b>Lite</b> (±${lite.sizeMB} MB): PHP 8.4 + MariaDB + Nginx + Apache, cukup buat project PHP biasa.<br>
+   <b>Full</b> (±${full.sizeMB} MB): semua komponen termasuk PHP 8.3, Node, Bun, Composer.<br>
+   Flavor installer ini: <b>${esc(st.flavor)}</b>. Komponen lain bisa ditambah kapan saja di bawah.
+   <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+   <button class="btn" ${st.running?'disabled':''} onclick="runProfile('lite')">Pasang Lite (±${lite.sizeMB} MB)</button>
+   <button class="btn" ${st.running?'disabled':''} onclick="runProfile('full')">Pasang Full (±${full.sizeMB} MB)</button>
+   <button class="mini green" ${st.running?'disabled':''} onclick="runSelected()">Pasang Terpilih${selMB?' (±'+Math.round(selMB)+' MB)':''}</button>
+   </div></div>`;
+  $('setupRows').innerHTML = st.components.map(c=>`
+   <div class="row">
+   ${st.complete?'':`<input type="checkbox" ${setupSel.has(c.id)?'checked':''} ${c.ok?'disabled':''} onchange="toggleSel('${c.id}',this.checked)" title="Pilih ${esc(c.label)}">`}
+   <b>${esc(c.label)}<small>${c.ok?'terpasang':'belum terpasang'} · unduhan ±${c.sizeMB} MB${c.lite?' · termasuk Lite':''}</small></b>
+   ${c.ok?`<span class="pill">Siap</span><button class="mini" ${st.running?'disabled':''} onclick="removeComp('${c.id}','${esc(c.label)}')">Hapus</button>`
+        :`<button class="mini green" ${st.running?'disabled':''} onclick="installComp('${c.id}')">Pasang</button>`}
+   </div>`).join('')
     + (st.running?`<div class="row"><b>${esc(st.step||'setup berjalan...')}</b></div>`:'')
     + (st.error?`<div class="err">${esc(st.error)}</div>`:'');
-  $('setupRun').disabled = !!st.running;
-  $('setupRun').textContent = st.complete ? 'Setup Ulang (cek komponen)' : 'Jalankan Setup';
 }
+window.toggleSel=(id,on)=>{ on?setupSel.add(id):setupSel.delete(id); pollSetup(); };
+window.runProfile=async prof=>{ $('setupErr').textContent=''; setupSel=null;
+  const r=await postJson('/api/setup/run',{profile:prof}); if(!r.ok) $('setupErr').textContent=r.msg||'gagal'; pollSetup(); };
+window.runSelected=async()=>{ $('setupErr').textContent='';
+  const r=await postJson('/api/setup/run',{components:[...setupSel]});
+  if(!r.ok) $('setupErr').textContent=r.msg||'gagal'; pollSetup(); };
+window.installComp=async id=>{ $('setupErr').textContent='';
+  const r=await postJson('/api/components/install',{id});
+  if(!r.ok){ $('setupErr').textContent=r.msg||'gagal'; alert(r.msg||'gagal memasang'); }
+  pollSetup(); };
+window.removeComp=async(id,label)=>{
+  if(!confirm('Hapus '+label+'? Service terkait dimatikan. Data project/database tidak disentuh. Pasang lagi berarti unduh lagi.')) return;
+  const r=await postJson('/api/components/remove',{id});
+  if(!r.ok) alert(r.msg||'gagal menghapus'); setupSel=null; pollSetup(); refresh(); };
 async function pollSetup(){
   try{ const st=await (await fetch('/api/setup/status')).json(); renderSetup(st);
-    if(st.running) setTimeout(pollSetup,1500); else if(st.complete) refresh();
+    if(st.running) setTimeout(pollSetup,1500); else refresh();
   }catch(e){}
 }
-$('setupRun').onclick=async()=>{ $('setupErr').textContent='';
-  const r=await postJson('/api/setup/run',{}); if(!r.ok) $('setupErr').textContent=r.msg||'gagal'; pollSetup(); };
 $('updateCheck').onclick=async()=>{ $('updateMsg').textContent='Memeriksa...';
   try{ const r=await (await fetch('/api/update/check')).json(); $('updateMsg').textContent=r.msg; }
   catch(e){ $('updateMsg').textContent='Gagal memeriksa: '+e.message; } };
 pollSetup();
-fetch('/api/status').then(r=>r.json()).then(d=>{ if(d.appVersion) $('verDesc').textContent='Versi Larvagon '+d.appVersion+' (Fase 4).'; }).catch(()=>{});
+fetch('/api/status').then(r=>r.json()).then(d=>{ if(d.appVersion) $('verDesc').textContent='Versi Larvagon '+d.appVersion+' (Fase 6 — Quick Add Lite/Full).'; }).catch(()=>{});
 </script></body></html>
