@@ -1,11 +1,15 @@
 'use strict';
-// Larvagon Fase 4 — setup pertama jalan: unduh binary portable ke bin/.
+// Larvagon Fase 5 — setup pertama jalan: unduh binary portable ke bin/.
 // Tanpa dependency (Node/Bun bawaan). Idempotent: komponen yang sudah ada
 // dilewati, unduhan parsial (.part) dilanjutkan/diunduh ulang dengan aman.
 // Linux turunan Debian: paket .deb resmi Debian + sury.org (PHP 8.3),
 // diekstrak portable (tanpa install sistem, tanpa sudo).
-// Windows: binary resmi per komponen menyusul lewat installer CI (Fase 4);
-// setup ini jujur menolak jalan di platform yang belum didukung.
+// Windows (Fase 5): zip portable resmi per komponen — Nginx (nginx.org),
+// Apache Lounge VS18, PHP NTS x64 (downloads.php.net), MariaDB winx64
+// (archive.mariadb.org), Node/Bun/Composer. URL + struktur arsip diverifikasi
+// dengan mengunduhnya beneran di lab 2026-12-20; runtime Windows-nya sendiri
+// baru terbukti setelah tes otomatis CI jalan. Apache Lounge butuh
+// Microsoft Visual C++ Redistributable (VS2017-2026) di mesin user.
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -18,7 +22,38 @@ const ROOT = process.env.LARVAGON_ROOT ||
 const BIN = path.join(ROOT, 'bin');
 const STATUS_FILE = path.join(ROOT, 'data/setup-status.json');
 
-const VERSIONS = { node: 'v26.15.1', bun: '1.4.5', composer: '2.11.4' };
+const WIN = process.platform === 'win32';
+const VERSIONS = { node: 'v26.15.1', bun: '1.4.5', composer: '2.11.4',
+  nginx: '1.26.3', apache: '2.4.72', mariadb: '11.8.9', php84: '8.4.29', php83: '8.3.38' };
+// sha256 terpin dari unduhan resmi yang diverifikasi di lab (nginx/apache
+// tidak menerbitkan file checksum terpisah); php/mariadb/node/bun/composer
+// diverifikasi dari file checksum resmi penerbitnya saat setup jalan.
+const WIN_PKGS = [
+  { id:'nginx', label:'Nginx ' + VERSIONS.nginx + ' (nginx.org)',
+    file:'nginx-1.26.3.zip', url:'https://nginx.org/download/nginx-1.26.3.zip',
+    sha:'39ca13277b361910f9e463a7e958e11566f7ede8a6f0df08a21b659ca92f3662',
+    strip:'nginx-1.26.3', dest:'bin/win/nginx', check:'bin/win/nginx/nginx.exe' },
+  { id:'apache', label:'Apache ' + VERSIONS.apache + ' (Apache Lounge VS18)',
+    file:'httpd-2.4.72-261209-Win64-VS18.zip',
+    url:'https://www.apachelounge.com/download/VS18/binaries/httpd-2.4.72-261209-Win64-VS18.zip',
+    sha:'12940ba85884332b3cbf6c0e3b03dd74819087df6bc42032b4105b7d847c61a2',
+    strip:'Apache24', dest:'bin/win/apache', check:'bin/win/apache/bin/httpd.exe' },
+  { id:'php84', label:'PHP ' + VERSIONS.php84 + ' NTS x64 (php.net)',
+    file:'php-8.4.29-nts-Win32-vs17-x64.zip',
+    url:'https://downloads.php.net/~windows/releases/php-8.4.29-nts-Win32-vs17-x64.zip',
+    sha:'ed349675f2a8d34dd19867285465ee594e24157c4969c1fe7538366892f0eaa6',
+    strip:'', dest:'bin/php/8.4/win', check:'bin/php/8.4/win/php-cgi.exe' },
+  { id:'php83', label:'PHP ' + VERSIONS.php83 + ' NTS x64 (php.net)',
+    file:'php-8.3.38-nts-Win32-vs16-x64.zip',
+    url:'https://downloads.php.net/~windows/releases/php-8.3.38-nts-Win32-vs16-x64.zip',
+    sha:'609140c75d5a7af995ab350be3f5a0013940b9c36bfb5d7396ce11c94a50ca03',
+    strip:'', dest:'bin/php/8.3/win', check:'bin/php/8.3/win/php-cgi.exe' },
+  { id:'mariadb', label:'MariaDB ' + VERSIONS.mariadb + ' winx64 (mariadb.org)',
+    file:'mariadb-11.8.9-winx64.zip',
+    url:'https://archive.mariadb.org/mariadb-11.8.9/winx64-packages/mariadb-11.8.9-winx64.zip',
+    shaUrl:'https://archive.mariadb.org/mariadb-11.8.9/winx64-packages/sha256sums.txt',
+    strip:'mariadb-11.8.9-winx64', dest:'bin/win/mariadb', check:'bin/win/mariadb/bin/mariadbd.exe' },
+];
 const APT_PKGS = ['nginx', 'apache2', 'media-types', 'mariadb-server', 'mariadb-client',
   'php8.4-fpm', 'php8.4-cli', 'php8.4-mysql', 'php8.4-mbstring', 'php8.4-xml',
   'php8.4-curl', 'php8.4-zip', 'php8.4-bcmath', 'php8.4-intl', 'php8.4-gd',
@@ -45,6 +80,12 @@ function step(name) { state.step = name; saveState(); log(name); }
 
 const exists = p => fs.existsSync(path.join(ROOT, p));
 function components() {
+  if (WIN) return [
+    ...WIN_PKGS.map(p => ({ id:p.id, label:p.label, ok:exists(p.check) })),
+    { id: 'node', label: 'Node.js ' + VERSIONS.node, ok: exists('bin/node/node.exe') },
+    { id: 'bun', label: 'Bun ' + VERSIONS.bun, ok: exists('bin/bun/bun.exe') },
+    { id: 'composer', label: 'Composer ' + VERSIONS.composer, ok: exists('bin/composer/composer.phar') },
+  ];
   return [
     { id: 'apt', label: 'Nginx + Apache + PHP 8.4 + MariaDB (paket Debian)',
       ok: exists('bin/apt-root/usr/sbin/nginx') && exists('bin/apt-root/usr/sbin/apache2') &&
@@ -192,9 +233,60 @@ async function aptDownloadExtract(opts, pkgs, archivesDir, extractRoot, label, o
   for (const d of debs) await run('dpkg-deb', ['-x', path.join(archivesDir, d), extractRoot]);
 }
 
+// ---------- paket zip portable Windows ----------
+async function extractZip(zipFile, destDir, stripPrefix) {
+  const tmp = path.join(BIN, '.extract-tmp');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  // tar.exe bawaan Windows 10+ (bsdtar) bisa membuka zip; PowerShell cadangan.
+  try { await run('tar', ['-xf', zipFile, '-C', tmp]); }
+  catch {
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Expand-Archive -LiteralPath '${zipFile.replace(/'/g, "''")}' -DestinationPath '${tmp.replace(/'/g, "''")}' -Force`]);
+  }
+  const src = stripPrefix ? path.join(tmp, stripPrefix) : tmp;
+  if (!fs.existsSync(src)) throw new Error('struktur arsip tidak sesuai: folder ' + stripPrefix + ' tidak ada');
+  fs.rmSync(destDir, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(destDir), { recursive: true });
+  fs.renameSync(src, destDir);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+async function setupWinPkg(pkg) {
+  const dest = path.join(BIN, 'cache', pkg.file);
+  if (!fs.existsSync(dest)) {
+    step('Mengunduh ' + pkg.label);
+    await download(pkg.url, dest, pkg.label);
+  }
+  let expected = pkg.sha;
+  if (!expected && pkg.shaUrl) {
+    const sums = await fetchText(pkg.shaUrl);
+    const line = sums.split('\n').find(l => l.includes(pkg.file));
+    expected = line && line.trim().split(/\s+/)[0];
+  }
+  await verifySha(dest, expected, pkg.label);
+  step('Mengekstrak ' + pkg.label);
+  await extractZip(dest, path.join(ROOT, pkg.dest), pkg.strip);
+  if (!exists(pkg.check)) throw new Error(pkg.label + ': hasil ekstrak tidak lengkap (' + pkg.check + ' tidak ada)');
+}
+
 // ---------- Node / Bun / Composer ----------
 async function setupNode() {
-  const v = VERSIONS.node, file = `node-${v}-linux-x64.tar.xz`;
+  const v = VERSIONS.node;
+  if (WIN) {
+    const file = `node-${v}-win-x64.zip`;
+    const dest = path.join(BIN, 'cache', file);
+    if (!fs.existsSync(dest)) {
+      step('Mengunduh Node.js ' + v);
+      await download(`https://nodejs.org/dist/${v}/${file}`, dest, 'Node.js');
+      const sums = await fetchText(`https://nodejs.org/dist/${v}/SHASUMS256.txt`);
+      const line = sums.split('\n').find(l => l.trim().endsWith(file));
+      await verifySha(dest, line && line.trim().split(/\s+/)[0], 'Node.js');
+    }
+    step('Mengekstrak Node.js');
+    await extractZip(dest, path.join(BIN, 'node'), `node-${v}-win-x64`);
+    return;
+  }
+  const file = `node-${v}-linux-x64.tar.xz`;
   const dest = path.join(BIN, 'cache', file);
   if (!fs.existsSync(dest)) {
     step('Mengunduh Node.js ' + v);
@@ -209,7 +301,7 @@ async function setupNode() {
   fs.renameSync(path.join(BIN, `node-${v}-linux-x64`), path.join(BIN, 'node'));
 }
 async function setupBun() {
-  const v = VERSIONS.bun, file = 'bun-linux-x64.zip';
+  const v = VERSIONS.bun, file = WIN ? 'bun-windows-x64.zip' : 'bun-linux-x64.zip';
   const dest = path.join(BIN, 'cache', `bun-${v}.zip`);
   if (!fs.existsSync(dest)) {
     step('Mengunduh Bun ' + v);
@@ -223,11 +315,13 @@ async function setupBun() {
   step('Mengekstrak Bun');
   const tmp = path.join(BIN, '.bun-tmp');
   fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
-  try { await run('unzip', ['-o', '-q', dest, '-d', tmp]); }
+  if (WIN) await extractZip(dest, tmp, '');
+  else try { await run('unzip', ['-o', '-q', dest, '-d', tmp]); }
   catch { await run('python3', ['-m', 'zipfile', '-e', dest, tmp]); }
   fs.mkdirSync(path.join(BIN, 'bun'), { recursive: true });
-  fs.copyFileSync(path.join(tmp, 'bun-linux-x64/bun'), path.join(BIN, 'bun/bun'));
-  fs.chmodSync(path.join(BIN, 'bun/bun'), 0o755);
+  if (WIN) fs.copyFileSync(path.join(tmp, 'bun-windows-x64/bun.exe'), path.join(BIN, 'bun/bun.exe'));
+  else { fs.copyFileSync(path.join(tmp, 'bun-linux-x64/bun'), path.join(BIN, 'bun/bun'));
+         fs.chmodSync(path.join(BIN, 'bun/bun'), 0o755); }
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 async function setupComposer() {
@@ -243,8 +337,8 @@ async function setupComposer() {
 
 async function runSetup() {
   if (state.running) return { ok: false, msg: 'setup sedang berjalan' };
-  if (process.platform !== 'linux')
-    return { ok: false, msg: 'Setup binary otomatis saat ini untuk Linux turunan Debian. Installer Windows menyusul lewat CI (Fase 4).' };
+  if (process.platform !== 'linux' && !WIN)
+    return { ok: false, msg: 'Setup binary otomatis saat ini untuk Windows + Linux turunan Debian. macOS menyusul.' };
   state = { running: true, step: 'Memulai setup', done: [], error: null, totalMB: 0, updatedAt: null };
   saveState();
   const t0 = Date.now();
@@ -253,7 +347,8 @@ async function runSetup() {
       fs.mkdirSync(path.join(ROOT, d), { recursive: true });
     const comps = components();
     const need = id => !comps.find(c => c.id === id).ok;
-    if (need('apt') || need('php83')) {
+    if (WIN) for (const pkg of WIN_PKGS) if (need(pkg.id)) await setupWinPkg(pkg);
+    if (!WIN && (need('apt') || need('php83'))) {
       const opts = await aptSetup();
       if (need('apt'))
         await aptDownloadExtract(opts, APT_PKGS, path.join(BIN, 'debs'),

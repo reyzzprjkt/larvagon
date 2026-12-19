@@ -1,9 +1,12 @@
 'use strict';
-// Larvagon Fase 4 — core pengelola service lokal (shell desktop Tauri + core ini).
+// Larvagon Fase 5 — core pengelola service lokal (shell desktop Tauri + core ini).
 // Fase 2: hosts *.test, HTTPS lokal, database manager. Fase 3: multi-versi PHP
 // (global + per project), Node/Bun/Composer portable, terminal web, Quick App.
 // Fase 4: setup pertama jalan (setup.js), cek update, dibungkus Tauri.
-// Tanpa dependency: Node/Bun bawaan saja. Semua binary portable di bin/apt-root.
+// Fase 5: jalur Windows (win32) — binary zip portable di bin/win + bin/php/<v>/win,
+// PHP lewat php-cgi FastCGI (PHP-FPM tidak ada di Windows). Runtime Windows
+// baru terbukti setelah tes otomatis CI jalan; jangan klaim sebelum itu.
+// Tanpa dependency: Node/Bun bawaan saja. Linux: binary portable di bin/apt-root.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -11,7 +14,12 @@ const net = require('net');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.5.0';
+const WIN = process.platform === 'win32';
+// Path untuk config Nginx/Apache: keduanya menerima slash maju di Windows,
+// dan itu menghindari masalah escape backslash + spasi bila dikutip.
+const fwd = p => String(p).split(path.sep).join('/');
+const HOSTS_FILE = WIN ? 'C:\\Windows\\System32\\drivers\\etc\\hosts' : '/etc/hosts';
 const ROOT = process.env.LARVAGON_ROOT ||
   (path.basename(process.execPath).startsWith('larvagon-core')
     ? path.dirname(process.execPath) : __dirname);
@@ -28,9 +36,16 @@ let setupMod = null;
 try { setupMod = require('./setup.js'); } catch {}
 const DB_USER = (() => { try { return require('os').userInfo().username; } catch { return 'user'; } })();
 const P = CFG.ports;
-const ENV = { ...process.env,
-  LD_LIBRARY_PATH: [path.join(APT,'usr/lib/x86_64-linux-gnu'), path.join(APT,'lib/x86_64-linux-gnu')].join(':'),
-  PATH: [path.join(APT,'usr/sbin'), path.join(APT,'usr/bin'), process.env.PATH].join(':') };
+const WINBIN = path.join(ROOT, 'bin/win');
+const NGINX_DIR = WIN ? path.join(WINBIN,'nginx') : APT;
+const APACHE_DIR = WIN ? path.join(WINBIN,'apache') : APT;
+const MARIA_DIR = WIN ? path.join(WINBIN,'mariadb') : APT;
+const ENV = WIN
+  ? { ...process.env, PATH: [path.join(WINBIN,'nginx'), path.join(WINBIN,'apache/bin'),
+        path.join(WINBIN,'mariadb/bin'), process.env.PATH].join(';') }
+  : { ...process.env,
+      LD_LIBRARY_PATH: [path.join(APT,'usr/lib/x86_64-linux-gnu'), path.join(APT,'lib/x86_64-linux-gnu')].join(':'),
+      PATH: [path.join(APT,'usr/sbin'), path.join(APT,'usr/bin'), process.env.PATH].join(':') };
 
 for (const d of ['www','bin','data','logs','config','run']) fs.mkdirSync(path.join(ROOT,d), {recursive:true});
 
@@ -54,7 +69,7 @@ const CERT_DIR = path.join(ROOT,'data/certs');
 
 function hostsBlockDomains() {
   try {
-    const txt = fs.readFileSync('/etc/hosts','utf8');
+    const txt = fs.readFileSync(HOSTS_FILE,'utf8');
     const m = txt.match(new RegExp(HOSTS_BEGIN.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'([\\s\\S]*?)'+HOSTS_END.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
     if (!m) return null;
     return [...m[1].matchAll(/^127\.0\.0\.1\s+(\S+)/gm)].map(x=>x[1]);
@@ -63,7 +78,14 @@ function hostsBlockDomains() {
 
 
 // ---------- Fase 3: multi-versi PHP ----------
-const PHP_VERSIONS = {
+const PHP_VERSIONS = WIN ? {
+  // Windows: tidak ada PHP-FPM; php-cgi.exe jalan sebagai server FastCGI
+  // di 127.0.0.1:<port> per versi (satu proses per versi + PHP_FCGI_CHILDREN).
+  '8.4': { version:'8.4.29', port:9084, cgi:path.join(ROOT,'bin/php/8.4/win/php-cgi.exe'),
+           cli:path.join(ROOT,'bin/php/8.4/win/php.exe'), extDir:path.join(ROOT,'bin/php/8.4/win/ext') },
+  '8.3': { version:'8.3.38', port:9083, cgi:path.join(ROOT,'bin/php/8.3/win/php-cgi.exe'),
+           cli:path.join(ROOT,'bin/php/8.3/win/php.exe'), extDir:path.join(ROOT,'bin/php/8.3/win/ext') },
+} : {
   '8.4': { version:'8.4.29', root:APT, fpm:path.join(APT,'usr/sbin/php-fpm8.4'),
            cli:path.join(APT,'usr/bin/php8.4'), extDir:path.join(APT,'usr/lib/php/20240924') },
   '8.3': { version:'8.3.38', root:path.join(ROOT,'bin/php/8.3/root'),
@@ -71,15 +93,33 @@ const PHP_VERSIONS = {
            cli:path.join(ROOT,'bin/php/8.3/root/usr/bin/php8.3'),
            extDir:path.join(ROOT,'bin/php/8.3/root/usr/lib/php/20230831') },
 };
-const phpInstalled = v => fs.existsSync(PHP_VERSIONS[v].fpm);
+const phpInstalled = v => fs.existsSync(WIN ? PHP_VERSIONS[v].cgi : PHP_VERSIONS[v].fpm);
+const NODE_EXE = WIN ? path.join(ROOT,'bin/node/node.exe') : path.join(ROOT,'bin/node/bin/node');
+const OPENSSL = WIN ? path.join(WINBIN,'apache/bin/openssl.exe') : 'openssl';
+// argumen koneksi client MariaDB: socket di Linux, TCP di Windows (tanpa socket)
+const dbConnArgs = () => WIN ? ['-h','127.0.0.1','-P',String(P.mariadb),'-u','root']
+                             : [`--socket=${ROOT}/run/mariadb.sock`,'-u','root'];
+const dbBin = name => WIN ? path.join(WINBIN,'mariadb/bin',name+'.exe')
+                           : path.join(APT,'usr/bin',name);
+// matikan proses beserta anaknya (nginx/apache/php-cgi beranak di Windows)
+function killTree(child) {
+  if (!child || child.killed) return;
+  if (WIN && child.pid) {
+    try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide:true }); return; }
+    catch {}
+  }
+  try { child.kill('SIGTERM'); } catch {}
+}
 const activePhp = () => phpInstalled(SETTINGS.phpVersion) ? SETTINGS.phpVersion : '8.4';
 const phpOf = proj => (proj.php && phpInstalled(proj.php)) ? proj.php : activePhp();
 const fpmChildren = {};   // versi -> ChildProcess PHP-FPM
 const nodeApps = {};      // folder -> ChildProcess aplikasi Node
 function larvagonEnv() {
+  const sep = WIN ? ';' : ':';
   return { ...ENV,
-    PATH: [path.join(ROOT,'bin/shims'), path.join(ROOT,'bin/node/bin'),
-           path.join(ROOT,'bin/bun'), ENV.PATH].join(':'),
+    PATH: [path.join(ROOT,'bin/shims'),
+           WIN ? path.join(ROOT,'bin/node') : path.join(ROOT,'bin/node/bin'),
+           path.join(ROOT,'bin/bun'), ENV.PATH].join(sep),
     HOME: process.env.HOME || ROOT,
     COMPOSER_HOME: path.join(ROOT,'data/composer-home'),
     PHPRC: path.join(ROOT,'config/php.ini'),
@@ -87,6 +127,34 @@ function larvagonEnv() {
 }
 function writeShims() {
   const dir = path.join(ROOT,'bin/shims'); fs.mkdirSync(dir,{recursive:true});
+  if (WIN) {
+    // php.cmd mengikuti versi aktif (dibaca dari config/settings.json via PowerShell-free:
+    // findstr sederhana; gagal baca = 8.4)
+    fs.writeFileSync(path.join(dir,'php.cmd'),
+`@echo off\r
+set "ROOT=%~dp0..\\.."\r
+set "V=8.4"\r
+for /f "tokens=2 delims=:," %%a in ('findstr /c:"phpVersion" "%ROOT%\\config\\settings.json" 2^>nul') do set "V=%%~a"\r
+set "V=%V: =%"\r
+set V=%V:"=%\r
+if "%V%"=="8.3" ("%ROOT%\\bin\\php\\8.3\\win\\php.exe" -c "%ROOT%\\config\\php-8.3.ini" %*) else ("%ROOT%\\bin\\php\\8.4\\win\\php.exe" -c "%ROOT%\\config\\php-8.4.ini" %*)\r
+`);
+    fs.writeFileSync(path.join(dir,'composer.cmd'),
+`@echo off\r
+set "ROOT=%~dp0..\\.."\r
+set "COMPOSER_HOME=%ROOT%\\data\\composer-home"\r
+set "COMPOSER_ALLOW_SUPERUSER=1"\r
+call "%~dp0php.cmd" "%ROOT%\\bin\\composer\\composer.phar" %*\r
+`);
+    fs.writeFileSync(path.join(ROOT,'larvagon-env.bat'),
+`@echo off\r
+rem Larvagon: PATH siap pakai (php versi aktif, composer, node, npm, bun)\r
+rem Pakai: larvagon-env.bat\r
+set "PATH=%~dp0bin\\shims;%~dp0bin\\node;%~dp0bin\\bun;%PATH%"\r
+set "COMPOSER_HOME=%~dp0data\\composer-home"\r
+`);
+    return;
+  }
   fs.writeFileSync(path.join(dir,'php'),
 `#!/bin/bash
 # php mengikuti versi aktif Larvagon (config/settings.json)
@@ -140,21 +208,32 @@ function genConfigs() {
   const EXT = ['mysqlnd','mysqli','pdo','pdo_mysql','mbstring','dom','simplexml','xml',
     'xmlreader','xmlwriter','curl','zip','bcmath','intl','gd','exif','fileinfo','ctype',
     'tokenizer','iconv','calendar','sockets','posix','phar'];
+  const R = fwd(ROOT), CERTF = fwd(CERT_DIR);
+  const WIN_EXT = ['openssl','mysqli','pdo_mysql','mbstring','curl','zip','gd','intl',
+    'exif','fileinfo','sockets','sodium','sqlite3','pdo_sqlite','xsl','soap','bz2',
+    'ftp','gettext','gmp','ldap','enchant','ffi','shmop','snmp','tidy'];
   for (const [v, pv] of Object.entries(PHP_VERSIONS)) {
     if (!phpInstalled(v)) continue;
-    const extLines = EXT.filter(e=>fs.existsSync(path.join(pv.extDir,e+'.so')))
-      .map(e=>'extension='+e+'.so').join('\n');
-    const opcache = fs.existsSync(path.join(pv.extDir,'opcache.so'))
-      ? 'zend_extension=opcache.so\nopcache.enable_cli=0\n' : '';
+    const extLines = WIN
+      ? WIN_EXT.filter(e=>fs.existsSync(path.join(pv.extDir,'php_'+e+'.dll')))
+          .map(e=>'extension=php_'+e+'.dll').join('\n')
+      : EXT.filter(e=>fs.existsSync(path.join(pv.extDir,e+'.so')))
+          .map(e=>'extension='+e+'.so').join('\n');
+    const opcache = WIN
+      ? (fs.existsSync(path.join(pv.extDir,'php_opcache.dll'))
+          ? 'zend_extension=php_opcache.dll\nopcache.enable_cli=0\n' : '')
+      : (fs.existsSync(path.join(pv.extDir,'opcache.so'))
+          ? 'zend_extension=opcache.so\nopcache.enable_cli=0\n' : '');
     fs.writeFileSync(path.join(ROOT,`config/php-${v}.ini`),
-`extension_dir=${pv.extDir}
+`extension_dir=${fwd(pv.extDir)}
 ${extLines}
 ${opcache}date.timezone=Asia/Jakarta
 display_errors=On
 memory_limit=512M
 upload_max_filesize=64M
 post_max_size=64M
-`);
+${WIN ? 'cgi.fix_pathinfo=1\n' : ''}`);
+    if (WIN) continue; // Windows: php-cgi FastCGI, tidak ada config FPM
     fs.writeFileSync(path.join(ROOT,`config/php-fpm-${v}.conf`),
 `[global]
 pid = ${ROOT}/run/php-fpm-${v}.pid
@@ -174,80 +253,94 @@ php_admin_value[error_log] = ${ROOT}/logs/php-error.log
   }
   // kompatibilitas nama lama
   fs.copyFileSync(path.join(ROOT,`config/php-${activePhp()}.ini`), path.join(ROOT,'config/php.ini'));
+  const fastcgiParams = WIN ? fwd(path.join(NGINX_DIR,'conf/fastcgi_params'))
+                            : fwd(path.join(APT,'etc/nginx/fastcgi_params'));
   const nv = projs.filter(p=>p.type!=='node' && p.server==='nginx').map(p =>
 `server {
   listen 127.0.0.1:${P.nginx};
 ${SETTINGS.https ? `  listen 127.0.0.1:${P.nginxHttps} ssl;
-  ssl_certificate ${CERT_DIR}/${p.domain}.crt;
-  ssl_certificate_key ${CERT_DIR}/${p.domain}.key;` : ''}
+  ssl_certificate "${CERTF}/${p.domain}.crt";
+  ssl_certificate_key "${CERTF}/${p.domain}.key";` : ''}
   server_name ${p.domain};
-  root ${ROOT}/www/${p.folder}${p.docroot?'/'+p.docroot:''};
+  root "${R}/www/${p.folder}${p.docroot?'/'+p.docroot:''}";
   index index.php index.html;
-  access_log ${ROOT}/logs/nginx-access.log;
+  access_log "${R}/logs/nginx-access.log";
   location / { try_files $uri $uri/ /index.php?$query_string; }
   location ~ \\.php$ {
-    fastcgi_pass unix:${ROOT}/run/php-fpm-${phpOf(p)}.sock;
-    include ${APT}/etc/nginx/fastcgi_params;
+    fastcgi_pass ${WIN ? '127.0.0.1:'+PHP_VERSIONS[phpOf(p)].port : 'unix:'+R+'/run/php-fpm-'+phpOf(p)+'.sock'};
+    include "${fastcgiParams}";
     fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
   }
 }`).join('\n');
   fs.writeFileSync(path.join(ROOT,'config/vhosts-nginx.conf'), nv + '\n');
+  const mimeTypes = WIN ? fwd(path.join(NGINX_DIR,'conf/mime.types'))
+                        : fwd(path.join(APT,'etc/nginx/mime.types'));
   fs.writeFileSync(path.join(ROOT,'config/nginx.conf'),
 `worker_processes 1;
-pid ${ROOT}/run/nginx.pid;
-error_log ${ROOT}/logs/nginx-error.log;
+pid "${R}/run/nginx.pid";
+error_log "${R}/logs/nginx-error.log";
 events { worker_connections 256; }
 http {
-  include ${APT}/etc/nginx/mime.types;
-  access_log ${ROOT}/logs/nginx-access.log;
-  client_body_temp_path ${ROOT}/run/nginx-client;
-  fastcgi_temp_path ${ROOT}/run/nginx-fastcgi;
-  proxy_temp_path ${ROOT}/run/nginx-proxy;
-  uwsgi_temp_path ${ROOT}/run/nginx-uwsgi;
-  scgi_temp_path ${ROOT}/run/nginx-scgi;
+  include "${mimeTypes}";
+  access_log "${R}/logs/nginx-access.log";
+  client_body_temp_path "${R}/run/nginx-client";
+  fastcgi_temp_path "${R}/run/nginx-fastcgi";
+  proxy_temp_path "${R}/run/nginx-proxy";
+  uwsgi_temp_path "${R}/run/nginx-uwsgi";
+  scgi_temp_path "${R}/run/nginx-scgi";
   server { listen 127.0.0.1:${P.nginx} default_server; server_name _;
     location / { return 404 "Larvagon: project tidak ditemukan. Cek domain .test kamu.\\n"; } }
-  include ${ROOT}/config/vhosts-nginx.conf;
+  include "${R}/config/vhosts-nginx.conf";
 }
 `);
-  const mods = ['mpm_event','authz_core','authz_host','dir','mime','proxy','proxy_fcgi','rewrite','setenvif','env','headers', ...(SETTINGS.https?['socache_shmcb','ssl']:[])];
+  // Windows: MPM winnt bawaan binary Apache Lounge (bukan modul terpisah);
+  // log_config/authn_core/authz_user dimuat eksplisit karena config ini mandiri.
+  const mods = WIN
+    ? ['authn_core','authz_core','authz_host','authz_user','dir','mime','proxy','proxy_fcgi',
+       'rewrite','setenvif','env','headers','log_config','alias',
+       ...(SETTINGS.https?['socache_shmcb','ssl']:[])]
+    : ['mpm_event','authz_core','authz_host','dir','mime','proxy','proxy_fcgi','rewrite','setenvif','env','headers', ...(SETTINGS.https?['socache_shmcb','ssl']:[])];
+  const modDir = WIN ? fwd(path.join(APACHE_DIR,'modules')) : fwd(path.join(APT,'usr/lib/apache2/modules'));
   const av = projs.filter(p=>p.type!=='node' && p.server==='apache').map(p => {
+    const docroot = `${R}/www/${p.folder}${p.docroot?'/'+p.docroot:''}`;
     const body = `  ServerName ${p.domain}
-  DocumentRoot ${ROOT}/www/${p.folder}${p.docroot?'/'+p.docroot:''}
-  <Directory ${ROOT}/www/${p.folder}${p.docroot?'/'+p.docroot:''}>
+  DocumentRoot "${docroot}"
+  <Directory "${docroot}">
     Require all granted
     AllowOverride All
   </Directory>
   <FilesMatch "\\.php$">
-    SetHandler "proxy:unix:${ROOT}/run/php-fpm-${phpOf(p)}.sock|fcgi://localhost"
+    SetHandler "${WIN ? 'proxy:fcgi://127.0.0.1:'+PHP_VERSIONS[phpOf(p)].port
+                       : 'proxy:unix:'+R+'/run/php-fpm-'+phpOf(p)+'.sock|fcgi://localhost'}"
   </FilesMatch>`;
     return `<VirtualHost 127.0.0.1:${P.apache}>\n${body}\n</VirtualHost>` +
       (SETTINGS.https ? `\n<VirtualHost 127.0.0.1:${P.apacheHttps}>\n${body}
   SSLEngine on
-  SSLCertificateFile ${CERT_DIR}/${p.domain}.crt
-  SSLCertificateKeyFile ${CERT_DIR}/${p.domain}.key
+  SSLCertificateFile "${CERTF}/${p.domain}.crt"
+  SSLCertificateKeyFile "${CERTF}/${p.domain}.key"
 </VirtualHost>` : '');
   }).join('\n');
+  const apacheMime = WIN ? fwd(path.join(APACHE_DIR,'conf/mime.types')) : fwd(path.join(APT,'etc/mime.types'));
   fs.writeFileSync(path.join(ROOT,'config/apache.conf'),
-`ServerRoot ${ROOT}
+`ServerRoot "${R}"
 ServerName localhost
-PidFile ${ROOT}/run/apache.pid
-ErrorLog ${ROOT}/logs/apache-error.log
+PidFile "${R}/run/apache.pid"
+ErrorLog "${R}/logs/apache-error.log"
 Listen 127.0.0.1:${P.apache}
 ${SETTINGS.https ? `Listen 127.0.0.1:${P.apacheHttps}
-SSLSessionCache shmcb:${ROOT}/run/ssl_scache(512000)
+SSLSessionCache "shmcb:${R}/run/ssl_scache(512000)"
 SSLSessionCacheTimeout 300` : ''}
-Mutex file:${ROOT}/run
-DefaultRuntimeDir ${ROOT}/run
-TypesConfig ${APT}/etc/mime.types
-${mods.map(m=>`LoadModule ${m}_module ${APT}/usr/lib/apache2/modules/mod_${m}.so`).join('\n')}
+Mutex "file:${R}/run"
+DefaultRuntimeDir "${R}/run"
+TypesConfig "${apacheMime}"
+${mods.map(m=>`LoadModule ${m}_module "${modDir}/mod_${m}.so"`).join('\n')}
 DirectoryIndex index.php index.html
 <Directory />
   Require all denied
 </Directory>
 <VirtualHost 127.0.0.1:${P.apache}>
   ServerName _default_
-  DocumentRoot ${ROOT}/www
+  DocumentRoot "${R}/www"
   <Location />
     Require all denied
     ErrorDocument 403 "Larvagon: project tidak ditemukan. Cek domain .test kamu."
@@ -261,21 +354,28 @@ ${av}
 // ---------- service ----------
 const SERVICES = {
   mariadb: { label:'MariaDB', version:CFG.versions.mariadb, port:P.mariadb, size:CFG.sizes.mariadb,
-    cmd: () => [path.join(APT,'usr/sbin/mariadbd'),
-      `--basedir=${APT}/usr`, `--datadir=${ROOT}/data/mysql`,
-      `--socket=${ROOT}/run/mariadb.sock`, `--pid-file=${ROOT}/run/mariadb.pid`,
-      `--port=${P.mariadb}`, '--bind-address=127.0.0.1',
-      `--log-error=${ROOT}/logs/mariadb-error.log`, '--user='+DB_USER] },
-  php: { label:'PHP-FPM', version:CFG.versions.php, port:null, size:CFG.sizes.php,
+    cmd: () => WIN
+      ? [path.join(MARIA_DIR,'bin/mariadbd.exe'), '--console',
+         `--basedir=${fwd(MARIA_DIR)}`, `--datadir=${fwd(path.join(ROOT,'data/mysql'))}`,
+         `--port=${P.mariadb}`, '--bind-address=127.0.0.1',
+         `--log-error=${fwd(path.join(ROOT,'logs/mariadb-error.log'))}`]
+      : [path.join(APT,'usr/sbin/mariadbd'),
+         `--basedir=${APT}/usr`, `--datadir=${ROOT}/data/mysql`,
+         `--socket=${ROOT}/run/mariadb.sock`, `--pid-file=${ROOT}/run/mariadb.pid`,
+         `--port=${P.mariadb}`, '--bind-address=127.0.0.1',
+         `--log-error=${ROOT}/logs/mariadb-error.log`, '--user='+DB_USER] },
+  php: { label: WIN ? 'PHP-CGI' : 'PHP-FPM', version:CFG.versions.php, port:null, size:CFG.sizes.php,
     cmd: () => [PHP_VERSIONS[activePhp()].fpm,
       '--fpm-config', path.join(ROOT,`config/php-fpm-${activePhp()}.conf`),
       '-c', path.join(ROOT,`config/php-${activePhp()}.ini`), '--nodaemonize'] },
   nginx: { label:'Nginx', version:CFG.versions.nginx, port:P.nginx, size:CFG.sizes.nginx,
-    cmd: () => [path.join(APT,'usr/sbin/nginx'), '-c', path.join(ROOT,'config/nginx.conf'),
-      '-p', ROOT, '-g', 'daemon off;'] },
+    cmd: () => [WIN ? path.join(NGINX_DIR,'nginx.exe') : path.join(APT,'usr/sbin/nginx'),
+      '-c', path.join(ROOT,'config/nginx.conf'), '-p', ROOT, '-g', 'daemon off;'] },
   apache: { label:'Apache', version:CFG.versions.apache, port:P.apache, size:CFG.sizes.apache,
-    cmd: () => [path.join(APT,'usr/sbin/apache2'), '-f', path.join(ROOT,'config/apache.conf'),
-      '-DFOREGROUND'] },
+    cmd: () => WIN
+      ? [path.join(APACHE_DIR,'bin/httpd.exe'), '-f', path.join(ROOT,'config/apache.conf')]
+      : [path.join(APT,'usr/sbin/apache2'), '-f', path.join(ROOT,'config/apache.conf'),
+         '-DFOREGROUND'] },
 };
 const ORDER = ['mariadb','php','nginx','apache'];
 const children = {};   // name -> ChildProcess
@@ -308,9 +408,17 @@ function run(cmd, args) {
 async function ensureMariaDb() {
   if (fs.existsSync(path.join(ROOT,'data/mysql/mysql'))) return;
   log('mariadb', 'inisialisasi data directory pertama kali...');
-  await run(path.join(APT,'usr/bin/mariadb-install-db'),
-    [`--basedir=${APT}/usr`, `--datadir=${ROOT}/data/mysql`,
-     '--auth-root-authentication-method=normal', '--skip-test-db', '--user='+DB_USER]);
+  fs.mkdirSync(path.join(ROOT,'data/mysql'), {recursive:true});
+  if (WIN) {
+    // mariadb-install-db.exe: root tanpa password secara bawaan; --password
+    // sengaja tidak diisi supaya sama dengan perilaku Linux Larvagon.
+    await run(dbBin('mariadb-install-db'),
+      [`--datadir=${fwd(path.join(ROOT,'data/mysql'))}`]);
+  } else {
+    await run(path.join(APT,'usr/bin/mariadb-install-db'),
+      [`--basedir=${APT}/usr`, `--datadir=${ROOT}/data/mysql`,
+       '--auth-root-authentication-method=normal', '--skip-test-db', '--user='+DB_USER]);
+  }
   log('mariadb', 'data directory siap');
 }
 async function seedDatabases() {
@@ -320,8 +428,7 @@ async function seedDatabases() {
      INSERT IGNORE INTO \`${p.db}\`.pesan VALUES (1, 'Halo dari MariaDB Larvagon untuk project ${p.folder}!');`
   ).join('\n');
   if (!sql) return;
-  await run(path.join(APT,'usr/bin/mariadb'),
-    [`--socket=${ROOT}/run/mariadb.sock`, '-u', 'root', '-e', sql]);
+  await run(dbBin('mariadb'), [...dbConnArgs(), '-e', sql]);
   log('mariadb', 'database contoh siap');
 }
 
@@ -340,23 +447,23 @@ async function ensureCerts() {
   fs.mkdirSync(CERT_DIR, {recursive:true});
   const caKey = path.join(CERT_DIR,'ca.key'), caCrt = path.join(CERT_DIR,'ca.crt');
   if (!fs.existsSync(caKey) || !fs.existsSync(caCrt)) {
-    await run('openssl', ['req','-x509','-newkey','rsa:2048','-nodes',
+    await run(OPENSSL, ['req','-x509','-newkey','rsa:2048','-nodes',
       '-keyout',caKey,'-out',caCrt,'-days','3650','-sha256',
       '-subj','/CN=Larvagon Local CA/O=Larvagon',
       '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign']);
-    fs.chmodSync(caKey, 0o600);
+    if (!WIN) fs.chmodSync(caKey, 0o600);
     log('https','CA lokal Larvagon dibuat di data/certs/ca.crt');
   }
   for (const p of projects()) {
     const key = path.join(CERT_DIR, p.domain+'.key'), crt = path.join(CERT_DIR, p.domain+'.crt');
     if (fs.existsSync(key) && fs.existsSync(crt)) continue;
     const csr = path.join(CERT_DIR, p.domain+'.csr'), ext = path.join(CERT_DIR, p.domain+'.ext');
-    await run('openssl', ['req','-newkey','rsa:2048','-nodes','-keyout',key,'-out',csr,
+    await run(OPENSSL, ['req','-newkey','rsa:2048','-nodes','-keyout',key,'-out',csr,
       '-subj','/CN='+p.domain]);
     fs.writeFileSync(ext, `subjectAltName=DNS:${p.domain}\nextendedKeyUsage=serverAuth\n`);
-    await run('openssl', ['x509','-req','-in',csr,'-CA',caCrt,'-CAkey',caKey,'-CAcreateserial',
+    await run(OPENSSL, ['x509','-req','-in',csr,'-CA',caCrt,'-CAkey',caKey,'-CAcreateserial',
       '-out',crt,'-days','825','-sha256','-extfile',ext]);
-    fs.chmodSync(key, 0o600);
+    if (!WIN) fs.chmodSync(key, 0o600);
     fs.rmSync(csr,{force:true}); fs.rmSync(ext,{force:true});
     log('https', `sertifikat ${p.domain} diterbitkan`);
   }
@@ -365,7 +472,7 @@ async function ensureCerts() {
 // ---------- Fase 2: sinkronisasi /etc/hosts ----------
 async function syncHosts() {
   let current = '';
-  try { current = fs.readFileSync('/etc/hosts','utf8'); } catch {}
+  try { current = fs.readFileSync(HOSTS_FILE,'utf8'); } catch {}
   const backup = path.join(ROOT,'data/hosts-backup.txt');
   if (!fs.existsSync(backup) && current) fs.writeFileSync(backup, current);
   const stripped = current.replace(new RegExp('\\n?'+HOSTS_BEGIN.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[\\s\\S]*?'+HOSTS_END.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\n?'), '\n');
@@ -376,11 +483,21 @@ async function syncHosts() {
     next += `${HOSTS_BEGIN}\n` + domains.map(d=>`127.0.0.1 ${d}`).join('\n') + `\n${HOSTS_END}\n`;
   }
   if (next === current) return { ok:true, msg:'hosts sudah sinkron' };
-  // butuh izin admin: di lab sudo tanpa password; di komputer user nanti izin admin sekali
-  await runInput('sudo', ['-n','tee','/etc/hosts'], next);
+  if (WIN) {
+    // File hosts Windows butuh admin. Gagal = pesan jujur, aplikasi tetap jalan;
+    // project tetap bisa dibuka lewat tombol Buka (proxy) di UI.
+    try { fs.writeFileSync(HOSTS_FILE, next); }
+    catch (e) {
+      throw new Error('tidak bisa menulis file hosts Windows (butuh Jalankan sebagai Administrator). ' +
+        'Domain .test belum terdaftar; project tetap bisa dibuka dari tombol Buka di UI.');
+    }
+  } else {
+    // butuh izin admin: di lab sudo tanpa password; di komputer user nanti izin admin sekali
+    await runInput('sudo', ['-n','tee','/etc/hosts'], next);
+  }
   log('hosts', SETTINGS.hostsSync
-    ? 'domain .test terdaftar di /etc/hosts: ' + projects().map(p=>p.domain).join(', ')
-    : 'blok Larvagon dihapus dari /etc/hosts');
+    ? 'domain .test terdaftar di file hosts: ' + projects().map(p=>p.domain).join(', ')
+    : 'blok Larvagon dihapus dari file hosts');
   return { ok:true, msg: SETTINGS.hostsSync ? 'hosts tersinkron' : 'hosts dibersihkan' };
 }
 
@@ -408,8 +525,8 @@ async function watchProjects() {
 // ---------- Fase 2: database manager ----------
 const IDENT = /^[A-Za-z0-9_]+$/;
 async function sqlQuery(sql) {
-  const out = await run(path.join(APT,'usr/bin/mariadb'),
-    [`--socket=${ROOT}/run/mariadb.sock`,'-u','root','--batch','--skip-column-names','-e',sql]);
+  const out = await run(dbBin('mariadb'),
+    [...dbConnArgs(),'--batch','--skip-column-names','-e',sql]);
   return out.replace(/\n$/,'').split('\n').filter(l=>l.length).map(l=>l.split('\t').map(v=>v==='NULL'?null:v));
 }
 async function dbDatabases() {
@@ -442,8 +559,8 @@ async function dbUserQuery(sql) {
   if (!/^(select|show|describe|desc|explain)\b/i.test(clean))
     throw new Error('hanya SELECT/SHOW/DESCRIBE/EXPLAIN yang diizinkan di sini — query ubah/hapus data ditolak demi keamanan');
   const finalSql = /^select\b/i.test(clean) && !/\blimit\b/i.test(clean) ? clean+' LIMIT 100' : clean;
-  const out = await run(path.join(APT,'usr/bin/mariadb'),
-    [`--socket=${ROOT}/run/mariadb.sock`,'-u','root','--batch','-e',finalSql]);
+  const out = await run(dbBin('mariadb'),
+    [...dbConnArgs(),'--batch','-e',finalSql]);
   const lines = out.replace(/\n$/,'').split('\n').filter(l=>l.length);
   if (!lines.length) return { columns:[], rows:[] };
   return { columns:lines[0].split('\t'), rows:lines.slice(1).map(l=>l.split('\t').map(v=>v==='NULL'?null:v)) };
@@ -453,8 +570,8 @@ async function dbBackup(db) {
   const dir = path.join(ROOT,'data/backup'); fs.mkdirSync(dir,{recursive:true});
   const stamp = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
   const file = path.join(dir, `${db}-${stamp}.sql`);
-  const dump = await run(path.join(APT,'usr/bin/mariadb-dump'),
-    [`--socket=${ROOT}/run/mariadb.sock`,'-u','root','--single-transaction',db]);
+  const dump = await run(dbBin('mariadb-dump'),
+    [...dbConnArgs(),'--single-transaction',db]);
   fs.writeFileSync(file, dump);
   log('database', `backup ${db} -> data/backup/${path.basename(file)} (${dump.length} byte)`);
   return { ok:true, file:'data/backup/'+path.basename(file), bytes:dump.length };
@@ -470,6 +587,26 @@ function neededPhpVersions() {
 async function startFpm(v) {
   if (fpmChildren[v] && !fpmChildren[v].killed) return { ok:true, msg:'sudah berjalan' };
   genConfigs();
+  if (WIN) {
+    const pv = PHP_VERSIONS[v];
+    if (await portOpen(pv.port)) await waitPort(pv.port, false, 6000);
+    if (await portOpen(pv.port))
+      return { ok:false, msg:`Port FastCGI PHP ${v} (${pv.port}) sudah dipakai proses lain.` };
+    const child = spawn(pv.cgi, ['-b', '127.0.0.1:'+pv.port, '-c', path.join(ROOT,`config/php-${v}.ini`)],
+      { env: { ...ENV, PHP_FCGI_CHILDREN:'4', PHP_FCGI_MAX_REQUESTS:'0' },
+        cwd: path.dirname(pv.cgi), windowsHide:true });
+    fpmChildren[v] = child;
+    const lf = fs.createWriteStream(path.join(ROOT,'logs',`php-cgi-${v}.log`), {flags:'a'});
+    child.stdout.pipe(lf); child.stderr.pipe(lf);
+    child.on('exit', (code,sig) => { log('php', `PHP-CGI ${v} berhenti (code=${code} signal=${sig||'-'})`);
+      if (fpmChildren[v]===child) delete fpmChildren[v]; });
+    if (await waitPort(pv.port, true, 15000) && fpmChildren[v]) {
+      log('php', `PHP-CGI ${pv.version} berjalan (FastCGI 127.0.0.1:${pv.port})`);
+      return { ok:true, msg:'berjalan' };
+    }
+    killTree(child);
+    return { ok:false, msg:`PHP-CGI ${v} gagal menyala. Cek logs/php-cgi-${v}.log` };
+  }
   const sock = path.join(ROOT,`run/php-fpm-${v}.sock`);
   try { fs.rmSync(sock,{force:true}); } catch {}
   const child = spawn(PHP_VERSIONS[v].fpm,
@@ -492,7 +629,7 @@ async function startFpm(v) {
 async function stopFpm(v) {
   const child = fpmChildren[v];
   if (!child) return { ok:true, msg:'sudah mati' };
-  child.kill('SIGTERM');
+  killTree(child);
   const t0 = Date.now();
   while (fpmChildren[v] && Date.now()-t0 < 8000) await sleep(200);
   if (fpmChildren[v]) { try { child.kill('SIGKILL'); } catch {} await sleep(400); }
@@ -527,8 +664,9 @@ function startNodeApp(folder) {
   const proj = projects().find(p=>p.folder===folder && p.type==='node');
   if (!proj) return { ok:false, msg:'project Node tidak ditemukan' };
   if (nodeApps[folder] && !nodeApps[folder].killed) return { ok:true, msg:'sudah berjalan' };
-  const child = spawn(path.join(ROOT,'bin/node/bin/node'), ['server.js'],
-    { cwd: path.join(ROOT,'www',folder), env: { ...larvagonEnv(), PORT:String(proj.port) } });
+  const child = spawn(NODE_EXE, ['server.js'],
+    { cwd: path.join(ROOT,'www',folder), env: { ...larvagonEnv(), PORT:String(proj.port) },
+      windowsHide:true });
   nodeApps[folder] = child;
   const lf = fs.createWriteStream(path.join(ROOT,'logs',`node-${folder}.log`), {flags:'a'});
   child.stdout.pipe(lf); child.stderr.pipe(lf);
@@ -540,7 +678,7 @@ function startNodeApp(folder) {
 async function stopNodeApp(folder) {
   const child = nodeApps[folder];
   if (!child) return { ok:true, msg:'sudah mati' };
-  child.kill('SIGTERM'); await sleep(600);
+  killTree(child); await sleep(600);
   if (nodeApps[folder]) { try { child.kill('SIGKILL'); } catch {} }
   return { ok:true, msg:'mati' };
 }
@@ -553,12 +691,15 @@ function runTerminal(folder, command) {
     const cmd = String(command||'').trim();
     if (!cmd) return resolve({ ok:false, msg:'perintah kosong' });
     if (cmd.length > 500) return resolve({ ok:false, msg:'perintah terlalu panjang (maks 500 karakter)' });
-    const child = spawn('/bin/bash', ['-c', cmd],
-      { cwd: path.join(ROOT,'www',folder), env: larvagonEnv() });
+    const child = WIN
+      ? spawn('cmd.exe', ['/d','/s','/c', cmd],
+          { cwd: path.join(ROOT,'www',folder), env: larvagonEnv(), windowsHide:true })
+      : spawn('/bin/bash', ['-c', cmd],
+          { cwd: path.join(ROOT,'www',folder), env: larvagonEnv() });
     let out = '', done = false;
     const cap = d => { if (out.length < 65536) out += String(d).slice(0, 65536-out.length); };
     child.stdout.on('data', cap); child.stderr.on('data', cap);
-    const timer = setTimeout(() => { if (!done) { try{child.kill('SIGKILL');}catch{}
+    const timer = setTimeout(() => { if (!done) { killTree(child);
       out += '\n[Larvagon] perintah dihentikan: lewat batas 30 detik.'; } }, 30000);
     child.on('error', e => { if (!done) { done=true; clearTimeout(timer);
       resolve({ ok:false, msg:String(e.message||e), output:out }); } });
@@ -593,7 +734,7 @@ h1{margin:0 0 6px;font-size:24px}.g{color:#15803d;font-weight:800}code{backgroun
 <h1>Project <span class="g">${name}</span> jalan!</h1>
 <p>Domain: <code><?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? '-') ?></code></p>
 <p>Web server: <code><?= htmlspecialchars($_SERVER['SERVER_SOFTWARE'] ?? '-') ?></code></p>
-<p>PHP: <code><?= PHP_VERSION ?></code> (dieksekusi PHP-FPM Larvagon)</p>
+<p>PHP: <code><?= PHP_VERSION ?></code> (dieksekusi PHP Larvagon)</p>
 <p>Hasil query MariaDB database <code><?= $db ?></code>:</p>
 <p class="g"><?= htmlspecialchars((string)$pesan) ?></p>
 </div></body></html>
@@ -647,11 +788,14 @@ require_once ABSPATH . 'wp-settings.php';
     } else if (template === 'laravel') {
       fs.mkdirSync(path.join(ROOT,'data/composer-home'),{recursive:true});
       const out = await new Promise((res,rej) => {
-        const c = spawn(path.join(ROOT,'bin/shims/composer'),
-          ['create-project','laravel/laravel',dir,'--no-interaction','--prefer-dist'],
-          { env: larvagonEnv(), cwd: ROOT });
+        const composerArgs = ['create-project','laravel/laravel',dir,'--no-interaction','--prefer-dist'];
+        const c = WIN
+          ? spawn('cmd.exe', ['/d','/s','/c', path.join(ROOT,'bin/shims/composer.cmd'), ...composerArgs],
+              { env: larvagonEnv(), cwd: ROOT, windowsHide:true })
+          : spawn(path.join(ROOT,'bin/shims/composer'), composerArgs,
+              { env: larvagonEnv(), cwd: ROOT });
         let o=''; c.stdout.on('data',d=>o+=d); c.stderr.on('data',d=>o+=d);
-        const t = setTimeout(()=>{ try{c.kill('SIGKILL');}catch{} rej(new Error('composer create-project lewat 10 menit')); }, 600000);
+        const t = setTimeout(()=>{ killTree(c); rej(new Error('composer create-project lewat 10 menit')); }, 600000);
         c.on('error',e=>{clearTimeout(t);rej(e);});
         c.on('close',code=>{clearTimeout(t);
           fs.writeFileSync(path.join(ROOT,'logs',`quickapp-${name}.log`), o);
@@ -744,7 +888,7 @@ async function startService(name) {
     try { await ensureCerts(); genConfigs(); } catch(e) { errors[name]='sertifikat gagal: '+(e.message||e); return {ok:false,msg:errors[name]}; }
   }
   const [cmd, ...args] = svc.cmd();
-  const child = spawn(cmd, args, { env: ENV, cwd: ROOT });
+  const child = spawn(cmd, args, { env: ENV, cwd: ROOT, windowsHide:true });
   children[name] = child;
   const lf = fs.createWriteStream(path.join(ROOT,'logs',name+'.log'), {flags:'a'});
   child.stdout.pipe(lf); child.stderr.pipe(lf);
@@ -765,10 +909,10 @@ async function startService(name) {
   if (!up) {
     errors[name] = `${svc.label} gagal menyala. Cek logs/${name}.log`;
     log(name, errors[name]);
-    try { child.kill('SIGKILL'); } catch {}
+    killTree(child);
     return { ok:false, msg:errors[name] };
   }
-  log(name, svc.port ? `berjalan di port ${svc.port}` : 'berjalan (socket php-fpm)');
+  log(name, svc.port ? `berjalan di port ${svc.port}` : 'berjalan');
   if (name === 'mariadb') { try { await seedDatabases(); } catch(e) { log('mariadb','seed gagal: '+(e.message||e)); } }
   return { ok:true, msg:'berjalan' };
 }
@@ -781,7 +925,7 @@ async function stopService(name) {
   const child = children[name];
   if (!child) return { ok:true, msg:'sudah mati' };
   log(name, 'mematikan...');
-  child.kill('SIGTERM');
+  killTree(child);
   const t0 = Date.now();
   while (children[name] && Date.now()-t0 < 8000) await sleep(200);
   if (children[name]) { try { child.kill('SIGKILL'); } catch {} await sleep(500); }
@@ -794,7 +938,8 @@ async function status() {
     const svc = SERVICES[name];
     const alive = name==='php' ? Object.keys(fpmChildren).length>0 : !!children[name];
     const answering = svc.port ? await portOpen(svc.port)
-      : fs.existsSync(path.join(ROOT,`run/php-fpm-${activePhp()}.sock`)) && alive;
+      : WIN ? alive && await portOpen(PHP_VERSIONS[activePhp()].port)
+            : fs.existsSync(path.join(ROOT,`run/php-fpm-${activePhp()}.sock`)) && alive;
     svcs[name] = { label:svc.label,
       version: name==='php' ? PHP_VERSIONS[activePhp()].version : svc.version,
       port:svc.port, size:svc.size,
@@ -813,8 +958,9 @@ async function status() {
       id:v, version:pv.version, installed:phpInstalled(v), active:v===activePhp(),
       running:!!fpmChildren[v] })),
     runtimes: {
-      node: { version:(CFG.versions&&CFG.versions.node)||'-', installed:fs.existsSync(path.join(ROOT,'bin/node/bin/node')) },
-      bun: { version:(CFG.versions&&CFG.versions.bun)||'-', installed:fs.existsSync(path.join(ROOT,'bin/bun/bun')) },
+      node: { version:(CFG.versions&&CFG.versions.node)||'-', installed:fs.existsSync(NODE_EXE) },
+      bun: { version:(CFG.versions&&CFG.versions.bun)||'-',
+             installed:fs.existsSync(path.join(ROOT, WIN ? 'bin/bun/bun.exe' : 'bin/bun/bun')) },
       composer: { version:(CFG.versions&&CFG.versions.composer)||'-', installed:fs.existsSync(path.join(ROOT,'bin/composer/composer.phar')) } },
     templates: TEMPLATES,
     appVersion: APP_VERSION,

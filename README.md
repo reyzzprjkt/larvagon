@@ -1,11 +1,11 @@
-# Larvagon — Fase 4
+# Larvagon — Fase 5
 
 ![Logo Larvagon](logo.png)
 
 Aplikasi server lokal open source ala Laragon, target fitur selengkap Laragon tapi lebih ringan.
 Windows + Linux turunan Debian dulu, macOS belakangan.
 
-## Status Fase 4 (proof di lab Debian 13)
+## Status Fase 5 (Linux proof di lab Debian 13; Windows menunggu tes CI)
 
 Yang sudah jalan nyata:
 - **Fase 1**: Start All / Stop All + nyala/mati per service (Apache, Nginx, PHP-FPM, MariaDB),
@@ -74,11 +74,28 @@ Terminal hanya bisa diakses dari UI lokal (`127.0.0.1`), folder kerja dibatasi k
 dibatasi 64 KB. Ini tetap shell sungguhan sebagai user kamu — jangan expose UI
 Larvagon ke jaringan/internet.
 
+- **Jalur Windows (Fase 5, belum terbukti runtime)**: setup mengunduh zip portable
+  resmi — Nginx 1.26.3 (nginx.org, ±2,0 MB), Apache 2.4.72 Apache Lounge VS18
+  (±14,8 MB, butuh Microsoft Visual C++ Redistributable VS2017-2026 di mesin user),
+  PHP 8.4.29 + 8.3.38 NTS x64 (php.net, ±35/34 MB; PHP-FPM tidak ada di Windows,
+  jadi `php-cgi.exe` jalan sebagai server FastCGI 127.0.0.1:9084/9083),
+  MariaDB 11.8.9 winx64 (±97 MB), Node/Bun/Composer versi sama — total unduhan
+  Windows ±283 MB, checksum SHA256 diverifikasi. URL + struktur arsip diverifikasi
+  dengan mengunduhnya beneran di lab 2026-12-20. File hosts Windows butuh
+  **Jalankan sebagai Administrator**; tanpa itu Larvagon tetap jalan dan project
+  dibuka dari tombol Buka di UI (pesan jujur di log). Terminal Windows memakai
+  `cmd.exe` + shim `php.cmd`/`composer.cmd` + `larvagon-env.bat`.
+  Workflow CI kini punya **tes otomatis Windows**: install NSIS silent di runner,
+  jalankan aplikasi, setup, Start All, curl project Nginx + Apache + HTTPS,
+  screenshot + log sebagai artifact; tes gagal keras bila tidak menjawab.
+
 Belum / batas jujur:
-- **Installer Windows belum pernah dibangun/dites.** Konfigurasi Tauri + workflow CI
-  `.github/workflows/build.yml` (Windows NSIS/MSI + Linux deb/AppImage) sudah disiapkan,
-  tapi baru terbukti setelah workflow jalan di GitHub dan hasilnya dites di Windows beneran.
-  Setup binary otomatis saat ini Linux turunan Debian; jalur binary Windows menyusul.
+- **Runtime Windows BELUM terbukti** sampai tes otomatis CI Fase 5 pertama hijau.
+  Installer Windows `.exe`/`.msi` sudah terbangun bertanda tangan di CI
+  (run 2026-12-18/19), tapi install + jalan di Windows beneran belum pernah.
+  Risiko spesifik yang baru ketahuan di CI: perilaku php-cgi FastCGI
+  (konkurensi/SCRIPT_FILENAME di Apache), inisialisasi MariaDB Windows,
+  kebutuhan VC++ Redistributable Apache Lounge, izin admin file hosts.
 - macOS belakangan. Pemasangan CA ke trust store masih manual (tombol unduh disediakan).
 - Kunci privat signing updater ada di lab Rizqi (mode 600, TIDAK di repo) — wajib
   dibackup; hilang = update tidak bisa ditandatangani lagi (seperti keystore IDDM).
@@ -91,8 +108,9 @@ Belum / batas jujur:
 ```
 larvagon/
   www/     project kamu (satu folder = satu project, ada larvagon.json di dalamnya)
-  bin/     binary portable: apt-root/ (Nginx/Apache/PHP 8.4/MariaDB),
-           php/8.3/ (PHP kedua), node/, bun/, composer/, shims/, cache/
+  bin/     binary portable: apt-root/ (Linux: Nginx/Apache/PHP 8.4/MariaDB),
+           win/ (Windows: nginx/apache/mariadb), php/<versi>/ (PHP kedua/win),
+           node/, bun/, composer/, shims/, cache/
   data/    data MariaDB, backup/, certs/ (CA + sertifikat), composer-home/
   logs/    log semua service
   config/  config hasil generate + settings.json (hosts/HTTPS/versi PHP aktif)
