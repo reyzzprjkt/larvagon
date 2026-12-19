@@ -74,6 +74,63 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force test-out | Out-Null
+          # Bukti WAJIB terkumpul walau tes gagal di titik mana pun:
+          # run pertama gagal tanpa satu pun artifact tes (test-out kosong).
+          $script:installDir = $null
+          $script:uiOk = $false
+          function Save-Diag {
+            try {
+              $d = @()
+              $d += "=== waktu: $(Get-Date -Format o)"
+              $d += "=== proses larvagon/core:"
+              $d += (Get-Process | Where-Object { $_.ProcessName -match 'larvagon|nginx|httpd|php|maria' } |
+                     Format-Table Id, ProcessName, Path -AutoSize | Out-String)
+              $d += "=== netstat 3790/8080/8081/3306:"
+              $d += (netstat -ano | Select-String ':3790|:8080|:8081|:3306' | Out-String)
+              if ($script:installDir) {
+                $d += "=== isi folder install $script:installDir :"
+                $d += (Get-ChildItem $script:installDir -Recurse -ErrorAction SilentlyContinue |
+                       Select-Object FullName, Length | Format-Table -AutoSize | Out-String)
+              }
+              $dataDir = "$env:APPDATA\larvagon"
+              $d += "=== isi folder data $dataDir :"
+              $d += (Get-ChildItem $dataDir -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+                     Select-Object FullName, Length | Format-Table -AutoSize | Out-String)
+              if (Test-Path "$dataDir\logs") {
+                Copy-Item "$dataDir\logs\*" test-out -ErrorAction SilentlyContinue
+              }
+              # UI tidak menjawab: jalankan core LANGSUNG untuk memisahkan
+              # masalah shell Tauri vs core Bun (hasilnya hanya diagnostik,
+              # tes tetap gagal bila jalur aplikasi normal gagal).
+              if (-not $script:uiOk -and $script:installDir) {
+                $core = Get-ChildItem $script:installDir -Recurse -Filter 'larvagon-core*.exe' -ErrorAction SilentlyContinue |
+                        Select-Object -First 1
+                $d += "=== uji langsung core: $($core.FullName)"
+                if ($core) {
+                  $env:LARVAGON_ROOT = $dataDir
+                  $env:LARVAGON_RES = $script:installDir
+                  $p = Start-Process $core.FullName -PassThru -RedirectStandardOutput test-out/core-direct.out -RedirectStandardError test-out/core-direct.err
+                  Start-Sleep 15
+                  try {
+                    $r = Invoke-WebRequest 'http://127.0.0.1:3790/' -UseBasicParsing -TimeoutSec 5
+                    $d += "core langsung MENJAWAB HTTP $($r.StatusCode) -> masalah di shell/spawn"
+                  } catch { $d += "core langsung TIDAK menjawab: $_ -> masalah di core/binary" }
+                  $d += "core langsung exit=$($p.HasExited) code=$(if ($p.HasExited) { $p.ExitCode })"
+                  if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+                  if (Test-Path "$dataDir\logs") { Copy-Item "$dataDir\logs\*" test-out -Force -ErrorAction SilentlyContinue }
+                }
+              }
+              try {
+                Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+                $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+                $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+                [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+                $bmp.Save("$PWD/test-out/screenshot.png")
+              } catch { $d += "screenshot gagal: $_" }
+              $d | Out-File test-out/diag.txt
+            } catch { "Save-Diag gagal: $_" | Out-File test-out/diag-error.txt }
+          }
+          try {
           $setup = Get-ChildItem "desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw "installer NSIS tidak ditemukan" }
           Write-Host "Install silent: $($setup.Name)"
@@ -86,6 +143,7 @@ jobs:
                     Select-Object -First 1).FullName
           }
           if (-not $exe) { throw "Larvagon.exe hasil install tidak ditemukan" }
+          $script:installDir = Split-Path $exe
           Write-Host "Menjalankan $exe"
           Start-Process $exe
           $ui = 'http://127.0.0.1:3790'
@@ -95,6 +153,7 @@ jobs:
             if ((Get-Date) -gt $deadline) { throw "UI core tidak menjawab di $ui dalam 120 detik" }
             Start-Sleep 3
           }
+          $script:uiOk = $true
           Write-Host "UI menjawab. Menjalankan setup binary (unduhan ~283 MB)..."
           Invoke-RestMethod "$ui/api/setup/run" -Method Post -ContentType 'application/json' -Body '{}' | Out-Null
           $deadline = (Get-Date).AddMinutes(20)
@@ -125,7 +184,6 @@ jobs:
           $toko | Out-File test-out/toko.html
           if ($toko -notmatch 'Halo dari MariaDB') { throw "toko.test (Nginx+PHP-CGI+MariaDB) tidak memuat hasil query MariaDB" }
           Write-Host "toko.test OK (Nginx + PHP-CGI + MariaDB)"
-          # project Apache dibuat lewat Quick App supaya jalur Apache+php-cgi ikut dites
           $qa = Invoke-RestMethod "$ui/api/quickapp" -Method Post -ContentType 'application/json' `
             -Body '{"name":"blog","template":"php","server":"apache"}' -TimeoutSec 180
           if (-not $qa.ok) { throw "Quick App blog gagal: $($qa.msg)" }
@@ -139,17 +197,8 @@ jobs:
             if ($https.Content -notmatch 'Halo dari MariaDB') { throw "HTTPS toko tidak memuat hasil query" }
             Write-Host "HTTPS toko.test OK"
           } catch { throw "HTTPS toko.test gagal: $_" }
-          # screenshot desktop runner sebagai bukti visual (bisa gelap bila sesi terkunci)
-          try {
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("$PWD/test-out/screenshot.png")
-          } catch { Write-Host "screenshot gagal (tidak menggagalkan tes): $_" }
-          $dataDir = "$env:APPDATA\larvagon"
-          if (Test-Path "$dataDir\logs") { Copy-Item "$dataDir\logs\*" test-out -ErrorAction SilentlyContinue }
           Write-Host "TES WINDOWS LULUS: install + setup + Start All + Nginx/Apache/PHP-CGI/MariaDB + HTTPS"
+          } finally { Save-Diag }
 
       - name: Simpan bukti tes Windows
         if: runner.os == 'Windows' && always()
