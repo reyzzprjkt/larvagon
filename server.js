@@ -263,8 +263,15 @@ clear_env = no
 php_admin_value[error_log] = ${ROOT}/logs/php-error.log
 `);
   }
-  // kompatibilitas nama lama
-  fs.copyFileSync(path.join(ROOT,`config/php-${activePhp()}.ini`), path.join(ROOT,'config/php.ini'));
+  // kompatibilitas nama lama; sebelum setup pertama php-<v>.ini belum ada
+  // (php belum terinstall) — jangan throw ENOENT (dulu jadi UNHANDLED
+  // REJECTION di core-boot.log saat core pertama nyala), buat placeholder
+  // minimal supaya path PHPRC tetap ada, ditimpa setelah setup selesai.
+  const activeIni = path.join(ROOT,`config/php-${activePhp()}.ini`);
+  const compatIni = path.join(ROOT,'config/php.ini');
+  if (fs.existsSync(activeIni)) fs.copyFileSync(activeIni, compatIni);
+  else if (!fs.existsSync(compatIni))
+    fs.writeFileSync(compatIni, '; Larvagon: placeholder sebelum setup pertama selesai\n');
   const fastcgiParams = WIN ? fwd(path.join(NGINX_DIR,'conf/fastcgi_params'))
                             : fwd(path.join(APT,'etc/nginx/fastcgi_params'));
   const nv = projs.filter(p=>p.type!=='node' && p.server==='nginx').map(p =>
@@ -318,6 +325,21 @@ http {
   const modDir = WIN ? fwd(path.join(APACHE_DIR,'modules')) : fwd(path.join(APT,'usr/lib/apache2/modules'));
   const av = projs.filter(p=>p.type!=='node' && p.server==='apache').map(p => {
     const docroot = `${R}/www/${p.folder}${p.docroot?'/'+p.docroot:''}`;
+    // Windows: SetHandler "proxy:fcgi://127.0.0.1:<port>" menempelkan path
+    // file berhuruf drive (C:/...) langsung ke URI proxy -> host terparse
+    // rusak "DNS lookup failure for: 127.0.0.1:9084c:" (bug Apache 55345,
+    // terbukti tes CI Windows keempat). Pola benar: akhiri handler dengan
+    // '#' supaya path file jadi fragment (host/port bersih), backend
+    // GENERIC (php-cgi bukan FPM, jangan prefix "proxy:fcgi://" di env),
+    // dan SCRIPT_FILENAME ditetapkan eksplisit docroot+SCRIPT_NAME —
+    // drive letter & spasi di path aman karena dikutip, port mengikuti
+    // versi PHP project (9084/9083). ProxyPassMatch sengaja tidak dipakai:
+    // ia melewati rewrite .htaccess (permalinks WordPress dsb).
+    const handler = WIN
+      ? `    SetHandler "proxy:fcgi://127.0.0.1:${PHP_VERSIONS[phpOf(p)].port}#"
+    ProxyFCGIBackendType GENERIC
+    ProxyFCGISetEnvIf "true" SCRIPT_FILENAME "${docroot}%{reqenv:SCRIPT_NAME}"`
+      : `    SetHandler "proxy:unix:${R}/run/php-fpm-${phpOf(p)}.sock|fcgi://localhost"`;
     const body = `  ServerName ${p.domain}
   DocumentRoot "${docroot}"
   <Directory "${docroot}">
@@ -325,8 +347,7 @@ http {
     AllowOverride All
   </Directory>
   <FilesMatch "\\.php$">
-    SetHandler "${WIN ? 'proxy:fcgi://127.0.0.1:'+PHP_VERSIONS[phpOf(p)].port
-                       : 'proxy:unix:'+R+'/run/php-fpm-'+phpOf(p)+'.sock|fcgi://localhost'}"
+${handler}
   </FilesMatch>`;
     return `<VirtualHost 127.0.0.1:${P.apache}>\n${body}\n</VirtualHost>` +
       (SETTINGS.https ? `\n<VirtualHost 127.0.0.1:${P.apacheHttps}>\n${body}
