@@ -1,7 +1,8 @@
 # Larvagon Fase 4 — build installer Windows + Linux di CI.
-# CATATAN JUJUR: workflow ini belum pernah jalan. Installer Windows
-# (.msi/.exe NSIS) baru terbukti setelah workflow ini sukses di GitHub
-# dan hasilnya dites di Windows beneran. Jangan klaim Windows jalan
+# Run pertama 2026-12-18 sukses dua-duanya (Windows 7m49s, Linux 7m11s),
+# tapi installernya tidak tersimpan karena belum ada langkah
+# upload-artifact — langkah itu ditambahkan di bawah. Installer tetap
+# belum dites install di Windows beneran; jangan klaim Windows jalan
 # sebelum itu.
 name: Build Larvagon
 
@@ -64,3 +65,15 @@ jobs:
           releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('Larvagon {0}', github.ref_name) || '' }}
           releaseDraft: true
           prerelease: false
+
+      # Build manual (tanpa tag) tidak meng-upload apa pun lewat
+      # tauri-action, jadi installer + .sig disimpan sebagai artifact
+      # run ini biar bisa diunduh dan dites. Saat tag v*, artifact ini
+      # tetap ada di samping draft release-nya.
+      - name: Simpan installer sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: larvagon-${{ runner.os }}-${{ matrix.target }}
+          path: desktop/src-tauri/target/${{ matrix.target }}/release/bundle/**
+          if-no-files-found: error
+          retention-days: 14
