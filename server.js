@@ -408,9 +408,9 @@ async function waitPort(port, want, timeoutMs=20000) {
   while (Date.now()-t0 < timeoutMs) { if (await portOpen(port) === want) return true; await sleep(300); }
   return false;
 }
-function run(cmd, args) {
+function run(cmd, args, env = ENV) {
   return new Promise((res, rej) => {
-    const c = spawn(cmd, args, { env: ENV });
+    const c = spawn(cmd, args, { env });
     let out = '';
     c.stdout.on('data', d => out += d); c.stderr.on('data', d => out += d);
     c.on('error', rej); c.on('close', code => code === 0 ? res(out) : rej(new Error(out.slice(-500))));
@@ -455,6 +455,20 @@ function runInput(cmd, args, input) {
 }
 
 // ---------- Fase 2: sertifikat CA + per project ----------
+// openssl.exe Apache Lounge mencari config default compile-time
+// C:\Apache24\conf\openssl.cnf yang tidak ada di instalasi portable.
+// Arahkan OPENSSL_CONF ke conf bundle terinstall (bin/win/apache/conf/);
+// kalau file itu hilang, buat config minimal sendiri di data/certs/.
+function opensslEnv() {
+  if (!WIN) return ENV;
+  const bundle = path.join(WINBIN, 'apache/conf/openssl.cnf');
+  if (fs.existsSync(bundle)) return { ...ENV, OPENSSL_CONF: bundle };
+  fs.mkdirSync(CERT_DIR, { recursive:true });
+  const own = path.join(CERT_DIR, 'openssl.cnf');
+  if (!fs.existsSync(own))
+    fs.writeFileSync(own, '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\n');
+  return { ...ENV, OPENSSL_CONF: own };
+}
 async function ensureCerts() {
   fs.mkdirSync(CERT_DIR, {recursive:true});
   const caKey = path.join(CERT_DIR,'ca.key'), caCrt = path.join(CERT_DIR,'ca.crt');
@@ -462,7 +476,7 @@ async function ensureCerts() {
     await run(OPENSSL, ['req','-x509','-newkey','rsa:2048','-nodes',
       '-keyout',caKey,'-out',caCrt,'-days','3650','-sha256',
       '-subj','/CN=Larvagon Local CA/O=Larvagon',
-      '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign']);
+      '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign'], opensslEnv());
     if (!WIN) fs.chmodSync(caKey, 0o600);
     log('https','CA lokal Larvagon dibuat di data/certs/ca.crt');
   }
@@ -471,10 +485,10 @@ async function ensureCerts() {
     if (fs.existsSync(key) && fs.existsSync(crt)) continue;
     const csr = path.join(CERT_DIR, p.domain+'.csr'), ext = path.join(CERT_DIR, p.domain+'.ext');
     await run(OPENSSL, ['req','-newkey','rsa:2048','-nodes','-keyout',key,'-out',csr,
-      '-subj','/CN='+p.domain]);
+      '-subj','/CN='+p.domain], opensslEnv());
     fs.writeFileSync(ext, `subjectAltName=DNS:${p.domain}\nextendedKeyUsage=serverAuth\n`);
     await run(OPENSSL, ['x509','-req','-in',csr,'-CA',caCrt,'-CAkey',caKey,'-CAcreateserial',
-      '-out',crt,'-days','825','-sha256','-extfile',ext]);
+      '-out',crt,'-days','825','-sha256','-extfile',ext], opensslEnv());
     if (!WIN) fs.chmodSync(key, 0o600);
     fs.rmSync(csr,{force:true}); fs.rmSync(ext,{force:true});
     log('https', `sertifikat ${p.domain} diterbitkan`);
