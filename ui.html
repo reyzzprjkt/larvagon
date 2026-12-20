@@ -19,7 +19,7 @@ body{font-family:'Segoe UI',Inter,system-ui,sans-serif;background:#f4f8f5;color:
 .btn{border:0;background:#16a34a;color:#fff;font-weight:800;font-size:13.5px;border-radius:12px;padding:11px 18px;cursor:pointer}
 .btn.red{background:#fff;color:#c2410c;border:1.5px solid #f3d5c3}
 .btn:disabled{opacity:.5}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:15px}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:13px;margin-bottom:15px}
 .stat{background:#fff;border:1px solid #e0eae2;border-radius:16px;padding:14px 16px}
 .stat span{font-size:11.5px;color:#7a8f80;font-weight:750;text-transform:uppercase;letter-spacing:.4px}
 .stat b{display:block;font-size:24px;margin:3px 0 1px}.stat small{font-size:12px;color:#7a8f80;font-weight:600}
@@ -56,6 +56,25 @@ td{padding:12px 10px;border-bottom:1px solid #edf3ee}td b{display:block}td small
 label.fl{display:block;font-size:12px;font-weight:800;color:#687c6e;margin:0 0 6px;text-transform:uppercase;letter-spacing:.4px}
 .chip{border:1.5px solid #21452d;background:#16301f;color:#b7d8bf;border-radius:999px;padding:6px 13px;font-family:Consolas,monospace;font-size:12px;cursor:pointer}
 select.mini{appearance:none}
+
+/* tema gelap */
+:root[data-theme=dark] body{background:#0b120e;color:#e6f0e8}
+:root[data-theme=dark] .side{background:#08130c}
+:root[data-theme=dark] .head p,:root[data-theme=dark] .card .sub,:root[data-theme=dark] .stat span,:root[data-theme=dark] .stat small,:root[data-theme=dark] .s small,:root[data-theme=dark] .row small,:root[data-theme=dark] td small,:root[data-theme=dark] th,:root[data-theme=dark] .t p,:root[data-theme=dark] label.fl{color:#93a89a}
+:root[data-theme=dark] .stat,:root[data-theme=dark] .card,:root[data-theme=dark] .t{background:#121c15;border-color:#223528}
+:root[data-theme=dark] .s{background:#0f1812;border-color:#223528}
+:root[data-theme=dark] .row,:root[data-theme=dark] td{border-color:#1d2c21}
+:root[data-theme=dark] th{border-color:#223528}
+:root[data-theme=dark] .mini{background:#16231a;border-color:#2c4634;color:#cfe3d5}
+:root[data-theme=dark] .mini.green{background:#16a34a;color:#fff;border-color:#16a34a}
+:root[data-theme=dark] .btn.red{background:#16231a;color:#fb923c;border-color:#5b3a24}
+:root[data-theme=dark] .pill{background:#14301e;color:#4ade80}
+:root[data-theme=dark] .pill.off{background:#1c2a20;color:#93a89a}
+:root[data-theme=dark] .note{background:#101f14;border-color:#21452d;color:#b7d8bf}
+:root[data-theme=dark] .inp,:root[data-theme=dark] textarea{background:#0f1812;border-color:#2c4634;color:#e6f0e8}
+:root[data-theme=dark] .toggle{background:#2c4634}
+:root[data-theme=dark] .t.sel{box-shadow:0 0 0 3px #14532d}
+:root[data-theme=dark] .err{color:#fb923c}
 </style></head><body>
 <div class="app">
 <aside class="side">
@@ -74,6 +93,7 @@ select.mini{appearance:none}
 </aside>
 <main class="main">
 <div class="head"><div><h1 id="title">Dashboard</h1><p id="subtitle">Semua server lokalmu, nyala dalam sekali klik.</p></div><div class="sp"></div>
+<select class="inp" id="themeSel" title="Tema tampilan"><option value="system">Tema: Sistem</option><option value="light">Tema: Terang</option><option value="dark">Tema: Gelap</option></select>
 <button class="btn red" id="stopAll">Stop All</button><button class="btn" id="startAll">▶ Start All</button></div>
 
 <section class="page on" id="page-dashboard">
@@ -104,7 +124,7 @@ select.mini{appearance:none}
 
 
 <section class="page" id="page-quickapp">
-<div class="tpl" id="tplCards" style="grid-template-columns:repeat(4,1fr)"></div>
+<div class="tpl" id="tplCards" style="grid-template-columns:repeat(5,1fr)"></div>
 <div class="card" style="margin-top:15px"><h2>Buat project baru</h2>
 <p class="sub">Folder www/ + domain .test + HTTPS + database dibuat otomatis. Laravel diunduh via Composer, bisa beberapa menit.</p>
 <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
@@ -173,6 +193,13 @@ select.mini{appearance:none}
 const ICON={nginx:['N','#009639'],apache:['A','#d22128'],php:['php','#777bb4'],mariadb:['M','#003545']};
 let S=null, busy=false;
 const $=id=>document.getElementById(id);
+const themeSel=$('themeSel');
+function applyTheme(pref){ const dark=pref==='dark'||(pref==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme=dark?'dark':'light'; themeSel.value=pref; }
+themeSel.onchange=()=>{ localStorage.setItem('larvagon-theme',themeSel.value); applyTheme(themeSel.value); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{ if((localStorage.getItem('larvagon-theme')||'system')==='system') applyTheme('system'); });
+applyTheme(localStorage.getItem('larvagon-theme')||'system');
+
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 document.querySelectorAll('#nav a').forEach(a=>a.onclick=()=>{
   document.querySelectorAll('#nav a').forEach(x=>x.classList.toggle('on',x===a));
@@ -271,13 +298,13 @@ async function refresh(){
 }
 
 let qaTemplate='php';
-const TPL_ICON={php:['php','#777bb4'],wordpress:['W','#21759b'],laravel:['L','#ff2d20'],node:['⬢','#3c873a']};
+const TPL_ICON={php:['php','#777bb4'],wordpress:['W','#21759b'],laravel:['L','#ff2d20'],node:['⬢','#3c873a'],nextjs:['N','#111111']};
 window.renderTemplates=()=>{ if(!S) return;
   $('tplCards').innerHTML=S.templates.map(t=>`
    <div class="t ${qaTemplate===t.id?'sel':''}" style="cursor:pointer" onclick="pickTpl('${t.id}')">
    <div class="ic" style="background:${TPL_ICON[t.id][1]}">${TPL_ICON[t.id][0]}</div>
    <b>${esc(t.name)}</b><p><b style="display:inline;font-size:12px">${esc(t.stack)}</b><br>${esc(t.desc)}</p></div>`).join('');
-  $('qaServerWrap').style.display = qaTemplate==='node' ? 'none' : 'block'; };
+  $('qaServerWrap').style.display = (qaTemplate==='node'||qaTemplate==='nextjs') ? 'none' : 'block'; };
 window.pickTpl=id=>{ qaTemplate=id; renderTemplates(); };
 $('qaCreate').onclick=async()=>{ $('qaErr').textContent=''; $('qaResult').textContent='';
   const name=$('qaName').value.trim();

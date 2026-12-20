@@ -1,80 +1,348 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Larvagon — Server lokal ringan ala Laragon</title>
-<meta name="description" content="Larvagon: server pengembangan lokal ringan untuk Windows dan Linux turunan Debian. Apache + Nginx, PHP multi-versi, MariaDB, Node, Bun, domain .test dan HTTPS lokal otomatis.">
+<title>Larvagon — Server lokal, nyala sekali klik</title>
+<meta name="description" content="Larvagon: server lokal ringan ala Laragon untuk Windows & Linux turunan Debian. Apache + Nginx, PHP multi-versi, MariaDB, domain .test dan HTTPS lokal otomatis.">
 <style>
-:root{--green:#0e7a3d;--dark:#0d2818;--cream:#fff8e7;--ink:#14231a}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--cream)}
-header{background:var(--dark);color:#eafff1;text-align:center;padding:56px 20px 44px}
-header img{width:150px;height:150px;border-radius:28px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
-h1{font-size:52px;margin:18px 0 6px;letter-spacing:-1px}
-.tag{font-size:20px;opacity:.88;max-width:640px;margin:0 auto}
-.btn{display:inline-block;margin-top:26px;padding:14px 30px;border-radius:999px;font-weight:700;font-size:17px;
-  background:#39473d;color:#b9c9bd;cursor:not-allowed;border:2px dashed #5b7263}
-.note{font-size:14px;opacity:.75;margin-top:10px}
-main{max-width:1020px;margin:0 auto;padding:44px 20px 20px}
-h2{font-size:30px;margin:38px 0 14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
-.card{background:#fff;border:1.5px solid #dce8de;border-radius:16px;padding:20px}
-.card b{font-size:18px}.card p{margin:8px 0 0;line-height:1.55;color:#3c4a40}
-.shot{width:100%;border-radius:16px;border:1.5px solid #dce8de;margin:10px 0 4px}
-.cap{font-size:14px;color:#5b7263;margin-bottom:22px}
-.honest{background:#fff3d6;border:1.5px solid #ecd9a0;border-radius:16px;padding:20px;line-height:1.6}
-footer{text-align:center;padding:34px 20px 48px;color:#5b7263;font-size:14px}
-a{color:var(--green)}
+  :root{
+    --bg:#08090a; --panel:#0e0f11; --line:rgba(255,255,255,.08);
+    --text:#f7f8f8; --muted:#8a8f98; --faint:#62666d;
+    --emerald:#34d399; --emerald-dim:rgba(52,211,153,.14);
+    --radius:12px;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    font-size:15px; line-height:1.6; -webkit-font-smoothing:antialiased;
+    letter-spacing:-.01em; overflow-x:hidden;
+  }
+  ::selection{background:rgba(52,211,153,.35)}
+  a{color:inherit;text-decoration:none}
+  img{display:block;max-width:100%}
+  .wrap{max-width:1200px;margin:0 auto;padding:0 24px}
+
+  /* announcement bar (white, ala referensi) */
+  .announce{background:#f7f8f8;color:#08090a;font-size:13.5px}
+  .announce .wrap{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-top:10px;padding-bottom:10px}
+  .announce b{font-weight:600}
+  .announce span{color:#62666d}
+  .announce a{font-weight:500;white-space:nowrap}
+  .announce a:hover{text-decoration:underline}
+
+  /* nav */
+  header{position:sticky;top:0;z-index:50;background:rgba(8,9,10,.82);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+  .nav{display:flex;align-items:center;gap:32px;height:60px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;letter-spacing:-.02em}
+  .brand img{width:26px;height:26px;border-radius:7px}
+  .nav nav{display:flex;gap:26px;margin-left:auto}
+  .nav nav a{color:var(--muted);font-size:14px;transition:color .15s}
+  .nav nav a:hover{color:var(--text)}
+  .nav .sep{width:1px;height:18px;background:var(--line)}
+  .btn{display:inline-flex;align-items:center;gap:8px;border-radius:999px;font-weight:500;font-size:14px;padding:8px 16px;border:1px solid transparent;cursor:pointer;transition:background .15s,border-color .15s}
+  .btn-white{background:#f7f8f8;color:#08090a}
+  .btn-white:hover{background:#fff}
+  .btn-ghost{background:rgba(255,255,255,.04);border-color:var(--line);color:var(--text)}
+  .btn-ghost:hover{background:rgba(255,255,255,.08)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .btn-lg{padding:11px 22px;font-size:15px}
+
+  /* hero */
+  .hero{position:relative;padding:120px 0 0}
+  .hero::before{content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(720px 420px at 22% -60px, rgba(52,211,153,.13), transparent 65%),
+               radial-gradient(900px 500px at 85% 0, rgba(255,255,255,.045), transparent 60%)}
+  .hero .wrap{position:relative}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:5px 12px 5px 6px;font-size:13px;color:var(--muted);background:rgba(255,255,255,.03)}
+  .eyebrow .tag{background:var(--emerald-dim);color:var(--emerald);border-radius:999px;padding:1px 8px;font-size:12px;font-weight:600}
+  h1{font-size:clamp(38px,5.4vw,64px);line-height:1.04;font-weight:590;letter-spacing:-.032em;margin:28px 0 20px;max-width:820px}
+  h1 .dim{color:var(--muted)}
+  .lede{color:var(--muted);font-size:18px;line-height:1.55;max-width:620px;letter-spacing:-.015em}
+  .cta-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:36px}
+  .cta-note{color:var(--faint);font-size:13.5px}
+  .hero-shot{margin-top:72px;position:relative}
+  .hero-shot .frame{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--panel);
+    box-shadow:0 0 0 1px rgba(255,255,255,.02), 0 40px 120px -30px rgba(0,0,0,.9), 0 -30px 90px -40px rgba(52,211,153,.25)}
+  .hero-shot img{width:100%}
+  .hero-shot::after{content:"";position:absolute;left:0;right:0;bottom:0;height:180px;pointer-events:none;
+    background:linear-gradient(to bottom, transparent, var(--bg))}
+  .shot-bar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.02)}
+  .dot{width:11px;height:11px;border-radius:50%;background:rgba(255,255,255,.14)}
+  .shot-url{margin-left:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;color:var(--muted);
+    border:1px solid var(--line);border-radius:7px;padding:3px 12px;background:rgba(255,255,255,.03)}
+  .shot-url b{color:var(--emerald);font-weight:600}
+
+  /* tech strip */
+  .strip{padding:72px 0 8px}
+  .strip .cap{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+  .strip .row{display:flex;flex-wrap:wrap;gap:18px 56px;margin-top:28px;align-items:center}
+  .strip .row span{font-size:21px;font-weight:600;letter-spacing:-.02em;color:#d6d8db;opacity:.92}
+  .strip .row span small{font-size:13px;color:var(--faint);font-weight:500;margin-left:6px;letter-spacing:0}
+
+  /* sections */
+  section{padding:120px 0 0}
+  h2{font-size:clamp(30px,3.8vw,44px);line-height:1.12;font-weight:590;letter-spacing:-.028em}
+  h2 .dim{color:var(--muted);display:block}
+  .sec-lede{color:var(--muted);font-size:16.5px;max-width:600px;margin-top:18px}
+
+  /* flow */
+  .flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr auto 1fr;align-items:center;gap:14px;margin-top:56px}
+  .flow .step{border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;background:rgba(255,255,255,.015)}
+  .flow .step .k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--emerald)}
+  .flow .step .t{font-weight:560;margin-top:6px;letter-spacing:-.015em}
+  .flow .step .d{color:var(--muted);font-size:13.5px;margin-top:4px;line-height:1.5}
+  .flow .arr{color:var(--faint);font-size:18px}
+
+  /* feature panels: hairline divided columns */
+  .panels{margin-top:56px;border:1px solid var(--line);border-radius:16px;overflow:hidden;display:grid;grid-template-columns:repeat(3,1fr)}
+  .panel{padding:0;border-left:1px solid var(--line);display:flex;flex-direction:column;background:rgba(255,255,255,.012)}
+  .panel:first-child{border-left:none}
+  .panel .visual{height:230px;overflow:hidden;position:relative;border-bottom:1px solid var(--line)}
+  .panel .visual img{width:100%;height:100%;object-fit:cover;object-position:top left;opacity:.94}
+  .panel .visual::after{content:"";position:absolute;inset:0;background:linear-gradient(to bottom,transparent 55%,rgba(8,9,10,.55))}
+  .panel .body{padding:26px 28px 30px;display:flex;gap:16px;align-items:flex-start}
+  .panel h3{font-size:16.5px;font-weight:560;letter-spacing:-.018em;line-height:1.45}
+  .panel h3 span{color:var(--muted);font-weight:450}
+  .panel .go{margin-left:auto;flex:none;width:34px;height:34px;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;color:var(--muted);font-size:15px}
+
+  /* feature list rows */
+  .rows{margin-top:56px;border-top:1px solid var(--line)}
+  .row-item{display:grid;grid-template-columns:280px 1fr auto;gap:24px;align-items:baseline;padding:24px 4px;border-bottom:1px solid var(--line)}
+  .row-item .name{font-weight:560;letter-spacing:-.015em}
+  .row-item .desc{color:var(--muted);font-size:14.5px}
+  .row-item .meta{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;color:var(--faint);white-space:nowrap}
+  .row-item .meta b{color:var(--emerald);font-weight:600}
+
+  /* status */
+  .status{margin-top:56px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .status .srow{display:grid;grid-template-columns:200px 130px 1fr;gap:20px;align-items:center;padding:20px 28px;border-top:1px solid var(--line);background:rgba(255,255,255,.012)}
+  .status .srow:first-child{border-top:none}
+  .status .plat{font-weight:560}
+  .pill{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;border-radius:999px;padding:3px 11px;border:1px solid var(--line);width:fit-content}
+  .pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+  .pill.ok{color:var(--emerald);border-color:rgba(52,211,153,.35);background:var(--emerald-dim)}
+  .pill.ok::before{background:var(--emerald)}
+  .pill.wait{color:#f5c451;border-color:rgba(245,196,81,.3);background:rgba(245,196,81,.08)}
+  .pill.wait::before{background:#f5c451}
+  .status .note{color:var(--muted);font-size:14.5px}
+
+  /* final cta */
+  .final{padding:140px 0 130px;text-align:left;position:relative}
+  .final::before{content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(760px 420px at 18% 110%, rgba(52,211,153,.12), transparent 65%)}
+  .final .wrap{position:relative}
+
+  footer{border-top:1px solid var(--line);padding:44px 0 56px;color:var(--faint);font-size:13.5px}
+  .foot{display:flex;flex-wrap:wrap;gap:18px;align-items:center;justify-content:space-between}
+  .foot .brand{font-size:14.5px;color:var(--muted)}
+  .foot .brand img{width:22px;height:22px}
+
+  @media (max-width:900px){
+    .nav nav{display:none}
+    .flow{grid-template-columns:1fr}
+    .flow .arr{transform:rotate(90deg);justify-self:center}
+    .panels{grid-template-columns:1fr}
+    .panel{border-left:none;border-top:1px solid var(--line)}
+    .panel:first-child{border-top:none}
+    .row-item{grid-template-columns:1fr;gap:6px}
+    .status .srow{grid-template-columns:1fr;gap:8px}
+    .hero{padding-top:72px}
+    section{padding-top:84px}
+    .announce span{display:none}
+  }
+
+/* tema terang (varian light) */
+:root[data-theme=light]{--bg:#fbfbfc; --panel:#ffffff; --line:rgba(0,0,0,.08);
+    --text:#08090a; --muted:#5f646d; --faint:#8a8f98;
+    --emerald:#047857; --emerald-dim:rgba(5,150,105,.10);
+    --radius:12px;}
+:root[data-theme=light] ::selection{background:rgba(52,211,153,.30)}
+:root[data-theme=light] /* announcement bar (white, ala referensi) */ .announce{background:#08090a;color:#f7f8f8;font-size:13.5px}
+:root[data-theme=light] /* nav */ header{position:sticky;top:0;z-index:50;background:rgba(251,251,252,.82);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+:root[data-theme=light] .btn-white{background:#08090a;color:#ffffff}
+:root[data-theme=light] .btn-white:hover{background:#232528}
+:root[data-theme=light] .btn-ghost{background:rgba(0,0,0,.03);border-color:var(--line);color:var(--text)}
+:root[data-theme=light] .btn-ghost:hover{background:rgba(0,0,0,.06)}
+:root[data-theme=light] .hero::before{content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(720px 420px at 22% -60px, rgba(52,211,153,.10), transparent 65%),
+               radial-gradient(900px 500px at 85% 0, rgba(0,0,0,.025), transparent 60%)}
+:root[data-theme=light] .eyebrow{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:5px 12px 5px 6px;font-size:13px;color:var(--muted);background:rgba(0,0,0,.02)}
+:root[data-theme=light] .hero-shot .frame{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--panel);
+    box-shadow:0 1px 2px rgba(0,0,0,.04), 0 40px 90px -40px rgba(0,0,0,.28), 0 -30px 90px -40px rgba(52,211,153,.35)}
+:root[data-theme=light] .shot-bar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);background:rgba(0,0,0,.02)}
+:root[data-theme=light] .dot{width:11px;height:11px;border-radius:50%;background:rgba(0,0,0,.16)}
+:root[data-theme=light] .shot-url{margin-left:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;color:var(--muted);
+    border:1px solid var(--line);border-radius:7px;padding:3px 12px;background:rgba(0,0,0,.03)}
+:root[data-theme=light] .strip .row span{font-size:21px;font-weight:600;letter-spacing:-.02em;color:#26282c;opacity:.92}
+:root[data-theme=light] .flow .step{border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;background:#ffffff}
+:root[data-theme=light] .panel .visual img{width:100%;height:100%;object-fit:cover;object-position:top left;opacity:1}
+:root[data-theme=light] .panel .visual::after{content:"";position:absolute;inset:0;background:linear-gradient(to bottom,transparent 55%,rgba(255,255,255,.45))}
+:root[data-theme=light] .pill.ok{color:var(--emerald);border-color:rgba(5,150,105,.35);background:var(--emerald-dim)}
+:root[data-theme=light] .pill.wait{color:#b45309;border-color:rgba(180,83,9,.30);background:rgba(245,196,81,.16)}
+:root[data-theme=light] .pill.wait::before{background:#d97706}
+:root[data-theme=light] .final::before{content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(760px 420px at 18% 110%, rgba(52,211,153,.09), transparent 65%)}
 </style>
 </head>
 <body>
+
+<div class="announce">
+  <div class="wrap">
+    <div><b>Memperkenalkan Larvagon</b> <span>&nbsp;Server lokal ringan untuk Windows &amp; Linux.</span></div>
+    <a href="#status">Lihat status &rarr;</a>
+  </div>
+</div>
+
 <header>
-  <img src="logo.png" alt="Logo Larvagon: ulat berkacamata">
-  <h1>Larvagon</h1>
-  <p class="tag">Server lokal ringan ala Laragon untuk Windows &amp; Linux turunan Debian.
-  Apache + Nginx, PHP multi-versi, MariaDB, Node, Bun — nyala dalam sekali klik.</p>
-  <span class="btn" aria-disabled="true">Unduh — Segera</span>
-  <p class="note">Release publik pertama belum diterbitkan. Installer Windows &amp; Linux sedang disiapkan lewat CI;
-  halaman ini akan menautkan unduhan resmi begitu release-nya ada.</p>
+  <div class="wrap nav">
+    <a class="brand" href="#"><img src="logo.png" alt="Logo Larvagon">Larvagon</a>
+    <nav>
+      <a href="#fitur">Fitur</a>
+      <a href="#cara">Cara kerja</a>
+      <a href="#status">Status</a>
+      <a href="#unduh">Unduh</a>
+    </nav>
+    <div class="sep"></div>
+    <button class="btn btn-ghost" id="themeToggle" title="Ganti tema gelap/terang">☀ Terang</button>
+    <button class="btn btn-white" disabled title="Release publik pertama belum diterbitkan">Unduh — Segera</button>
+  </div>
 </header>
+
 <main>
-  <h2>Yang sudah jalan</h2>
-  <div class="grid">
-    <div class="card"><b>Apache + Nginx sekaligus</b>
-      <p>Dua web server dalam satu aplikasi, bisa dipilih per project. Start/Stop All atau per service.</p></div>
-    <div class="card"><b>PHP 8.4 + 8.3, per project</b>
-      <p>Ganti versi PHP global atau kunci per project — toko di 8.3 dan blog di 8.4 bisa jalan bersamaan.</p></div>
-    <div class="card"><b>Domain .test + HTTPS lokal otomatis</b>
-      <p>Taruh folder di <code>www/</code>, domain <code>namaproject.test</code> dan sertifikat lokalnya dibuatkan sendiri.</p></div>
-    <div class="card"><b>MariaDB + database manager ringan</b>
-      <p>Database tiap project dibuat otomatis, bisa dijelajahi dan di-backup satu klik dari aplikasi.</p></div>
-    <div class="card"><b>Node, Bun, Composer + Terminal</b>
-      <p>Runtime portable siap di PATH per folder project, lengkap dengan terminal di dalam aplikasi.</p></div>
-    <div class="card"><b>Quick App</b>
-      <p>Project PHP kosong, WordPress, Laravel, atau Node jadi dalam sekali klik — folder, domain, HTTPS, database otomatis.</p></div>
-    <div class="card"><b>Ringan: binary diunduh saat dibutuhkan</b>
-      <p>Installer kecil; binary server (±130 MB) diunduh sekali saat pertama jalan dengan verifikasi checksum,
-      bukan dibundel semua di installer.</p></div>
-    <div class="card"><b>Portable satu folder</b>
-      <p><code>www/ bin/ data/ logs/</code> dalam satu tempat. Pindah folder, project ikut.</p></div>
+  <div class="hero">
+    <div class="wrap">
+      <span class="eyebrow"><span class="tag">Baru</span> Tes Windows di CI lulus penuh</span>
+      <h1>Folder jadi website.<br><span class="dim">Nyala sekali klik.</span></h1>
+      <p class="lede">Larvagon menjalankan Apache, Nginx, PHP multi-versi, dan MariaDB dari satu folder portable — lengkap dengan domain <b style="color:var(--text)">.test</b> dan HTTPS lokal otomatis. Tanpa install ribet, tanpa utak-atik config.</p>
+      <div class="cta-row">
+        <button class="btn btn-white btn-lg" disabled title="Release publik pertama belum diterbitkan">Unduh — Segera</button>
+        <a class="btn btn-ghost btn-lg" href="#fitur">Lihat fitur</a>
+        <span class="cta-note">Release publik pertama lagi dimasak. Repo masih private.</span>
+      </div>
+
+      <div class="hero-shot">
+        <div class="frame">
+          <div class="shot-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="shot-url">https://<b>toko.test</b></span>
+          </div>
+          <img src="screenshots/dashboard.png" alt="Dashboard Larvagon: daftar project dan status service">
+        </div>
+      </div>
+    </div>
   </div>
 
-  <h2>Tampilannya</h2>
-  <img class="shot" src="screenshots/dashboard.png" alt="Dashboard Larvagon">
-  <p class="cap">Dashboard — status service nyata, Start All sekali klik.</p>
-  <img class="shot" src="screenshots/quickapp.png" alt="Quick App Larvagon">
-  <p class="cap">Quick App — empat template yang terbukti jalan.</p>
-  <img class="shot" src="screenshots/terminal.png" alt="Terminal Larvagon">
-  <p class="cap">Terminal — php, node, bun, composer siap pakai per project.</p>
+  <div class="strip">
+    <div class="wrap">
+      <div class="cap">Satu folder, semua yang dibutuhkan</div>
+      <div class="row">
+        <span>Apache<small>2.4</small></span>
+        <span>Nginx<small>1.26</small></span>
+        <span>PHP<small>8.4 + 8.3</small></span>
+        <span>MariaDB<small>11.8</small></span>
+        <span>Node</span>
+        <span>Bun</span>
+        <span>Composer</span>
+      </div>
+    </div>
+  </div>
 
-  <h2>Jujur-jujuran</h2>
-  <div class="honest">
-    Larvagon masih dimasak. Yang terbukti hari ini: core + semua fitur di atas jalan di Linux (Debian)
-    dan shell desktop-nya dibangun untuk Linux. Installer Windows disiapkan lewat CI dan belum pernah
-    dites di Windows beneran. macOS belakangan. Repo-nya masih private selama masa masak ini —
-    Larvagon akan open source saat release publik pertama.
+  <section id="cara">
+    <div class="wrap">
+      <h2>Dibangun di atas fondasi yang sama.<span class="dim">Dari folder kosong sampai HTTPS lokal.</span></h2>
+      <div class="flow">
+        <div class="step"><div class="k">01</div><div class="t">Buat folder</div><div class="d">Taruh project di <code>www/toko/</code> — atau pakai Quick App.</div></div>
+        <div class="arr">&rarr;</div>
+        <div class="step"><div class="k">02</div><div class="t">Domain otomatis</div><div class="d"><code>toko.test</code> terdaftar sendiri, sertifikat HTTPS diterbitkan.</div></div>
+        <div class="arr">&rarr;</div>
+        <div class="step"><div class="k">03</div><div class="t">Database siap</div><div class="d">MariaDB membuatkan database project-nya, tanpa phpMyAdmin berat.</div></div>
+        <div class="arr">&rarr;</div>
+        <div class="step"><div class="k">04</div><div class="t">Start All</div><div class="d">Apache, Nginx, PHP, MariaDB nyala bareng. Sekali klik.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="fitur">
+    <div class="wrap">
+      <h2>Semua yang biasanya ribet,<span class="dim">sudah dibereskan.</span></h2>
+      <div class="panels">
+        <article class="panel">
+          <div class="visual"><img src="screenshots/quickapp.png" alt="Quick App Larvagon"></div>
+          <div class="body">
+            <h3>Quick App. <span>PHP kosong, WordPress, Laravel, atau Node — jadi dalam hitungan detik, lengkap dengan database-nya.</span></h3>
+            <span class="go">&rarr;</span>
+          </div>
+        </article>
+        <article class="panel">
+          <div class="visual"><img src="screenshots/service.png" alt="Halaman Service Larvagon"></div>
+          <div class="body">
+            <h3>Dua web server sekaligus. <span>Pilih Apache atau Nginx per project, PHP 8.4 atau 8.3 per project — jalan bersamaan.</span></h3>
+            <span class="go">&rarr;</span>
+          </div>
+        </article>
+        <article class="panel">
+          <div class="visual"><img src="screenshots/terminal.png" alt="Terminal Larvagon"></div>
+          <div class="body">
+            <h3>Terminal siap pakai. <span>Node, Bun, Composer, dan PHP sudah di PATH. Database manager ringan + backup .sql satu klik.</span></h3>
+            <span class="go">&rarr;</span>
+          </div>
+        </article>
+      </div>
+
+      <div class="rows">
+        <div class="row-item"><div class="name">Domain .test otomatis</div><div class="desc">Folder baru langsung jadi alamat lokal, tanpa edit hosts manual berulang kali.</div><div class="meta">www/toko/ &rarr; <b>toko.test</b></div></div>
+        <div class="row-item"><div class="name">HTTPS lokal</div><div class="desc">CA lokal + sertifikat per project diterbitkan otomatis. Tinggal pasang CA-nya sekali.</div><div class="meta"><b>8443</b> / 8444</div></div>
+        <div class="row-item"><div class="name">PHP multi-versi</div><div class="desc">8.4 dan 8.3 jalan bersamaan; pin versi per project, global tinggal ganti.</div><div class="meta"><b>8.4</b> + 8.3</div></div>
+        <div class="row-item"><div class="name">MCP untuk AI agent</div><div class="desc">Server MCP bawaan: AI agent bisa cek status, Start/Stop All, baca log, Quick App, dan Quick Add komponen lewat bahasa biasa.</div><div class="meta">9 tools</div></div>
+        <div class="row-item"><div class="name">Tema gelap &amp; terang</div><div class="desc">Aplikasi dan halaman ini punya tema gelap, terang, dan ikut sistem.</div><div class="meta">v0.6.0</div></div>
+        <div class="row-item"><div class="name">Ringan &amp; portable</div><div class="desc">Dua edisi: Lite (PHP 8.4+MariaDB+Nginx+Apache) atau Full (semua komponen). Quick Add pasang/hapus per komponen, checksum terverifikasi, satu folder portable.</div><div class="meta">Lite ±141 MB · Full ±270 MB (Win)</div></div>
+        <div class="row-item"><div class="name">Auto-update bertanda tangan</div><div class="desc">Update dicek dari release resmi dan diverifikasi tanda tangannya sebelum dipasang.</div><div class="meta"><b>signed</b></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="status">
+    <div class="wrap">
+      <h2>Jujur-jujuran.<span class="dim">Statusnya apa adanya.</span></h2>
+      <p class="sec-lede">Larvagon masih dimasak menuju release publik pertama. Ini yang sudah terbukti — dan yang belum.</p>
+      <div class="status">
+        <div class="srow"><div class="plat">Linux (turunan Debian)</div><span class="pill ok">Jalan</span><div class="note">Terbukti penuh di lab: install, Start All, Apache + Nginx + PHP + MariaDB, HTTPS lokal. Installer .deb + AppImage terbangun di CI.</div></div>
+        <div class="srow"><div class="plat">Windows</div><span class="pill ok">Lulus CI</span><div class="note">Tes otomatis di CI lulus penuh: install senyap, setup Lite ±141 MB / Full ±270 MB, 4 service jalan, toko.test (Nginx) + blog.test (Apache) + HTTPS OK. Belum dites di Windows fisik pengguna — VC++ Redistributable mungkin perlu dipasang manual.</div></div>
+        <div class="srow"><div class="plat">macOS</div><span class="pill wait">Menyusul</span><div class="note">Belum dikerjakan. Windows + Linux dulu sampai release pertama beres.</div></div>
+        <div class="srow"><div class="plat">Release publik</div><span class="pill wait">Dimasak</span><div class="note">Repo masih private. Tombol unduh aktif begitu release pertama diterbitkan — bukan sebelumnya.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="final" id="unduh">
+    <div class="wrap">
+      <h2>Ulatnya lagi tumbuh.<span class="dim">Sebentar lagi bisa diunduh.</span></h2>
+      <div class="cta-row">
+        <button class="btn btn-white btn-lg" disabled title="Release publik pertama belum diterbitkan">Unduh — Segera</button>
+        <span class="cta-note">Windows (.exe/.msi) · Linux (.deb/.AppImage) — menyusul di release pertama.</span>
+      </div>
+    </div>
   </div>
 </main>
-<footer>Larvagon — dibuat oleh Reyzz Prjkt · <a href="https://reyzzprjkt.my.id/projects/larvagon">Halaman project</a></footer>
+
+<footer>
+  <div class="wrap foot">
+    <a class="brand" href="#"><img src="logo.png" alt="">Larvagon</a>
+    <div>Dibuat oleh Reyzz Prjkt · Server lokal ringan ala Laragon</div>
+    <div>Windows · Linux · macOS menyusul</div>
+  </div>
+</footer>
+
+
+<script>
+(function(){var b=document.getElementById('themeToggle');
+function set(t){document.documentElement.dataset.theme=t;b.textContent=t==='dark'?'☀ Terang':'☾ Gelap';try{localStorage.setItem('larvagon-site-theme',t)}catch(e){}}
+var saved=null;try{saved=localStorage.getItem('larvagon-site-theme')}catch(e){}
+set(saved||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'));
+b.onclick=function(){set(document.documentElement.dataset.theme==='dark'?'light':'dark')};})();
+</script>
 </body>
 </html>

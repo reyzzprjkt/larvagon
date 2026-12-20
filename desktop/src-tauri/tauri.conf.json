@@ -43,7 +43,8 @@
       "../../logo.png": "logo.png",
       "../../larvagon.json": "larvagon.json",
       "../../www/toko": "www/toko",
-      "../../flavor.json": "flavor.json"
+      "../../flavor.json": "flavor.json",
+      "../../mcp.js": "mcp.js"
     },
     "linux": {
       "deb": {

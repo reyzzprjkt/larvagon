@@ -5,7 +5,7 @@
 Aplikasi server lokal open source ala Laragon, target fitur selengkap Laragon tapi lebih ringan.
 Windows + Linux turunan Debian dulu, macOS belakangan.
 
-## Status Fase 5 (Linux proof di lab Debian 13; Windows menunggu tes CI)
+## Status (Linux terbukti di lab; Windows lulus tes otomatis CI run #8, belum Windows fisik user)
 
 Yang sudah jalan nyata:
 - **Fase 1**: Start All / Stop All + nyala/mati per service (Apache, Nginx, PHP-FPM, MariaDB),
@@ -44,6 +44,8 @@ Yang sudah jalan nyata:
     beberapa menit), `.env` diarahkan ke MariaDB Larvagon, migrasi dijalankan.
   - **Node.js**: server Node kecil di port sendiri (3100+, dicarikan yang bebas),
     nyala/mati dari halaman Project, ikut Start All / Stop All.
+  - **Next.js**: App Router minimal, `npm install` next+react otomatis (butuh
+    internet, node_modules ±360 MB), dev server di port sendiri.
   Nama project divalidasi (huruf kecil/angka/strip), folder yang sudah ada tidak ditimpa.
 - UI: Dashboard, Project, Quick App, Service, Terminal, Database, Log, Pengaturan.
 - **Setup pertama jalan (Fase 4)**: `setup.js` mengunduh semua binary portable ke `bin/`
@@ -74,13 +76,13 @@ Terminal hanya bisa diakses dari UI lokal (`127.0.0.1`), folder kerja dibatasi k
 dibatasi 64 KB. Ini tetap shell sungguhan sebagai user kamu — jangan expose UI
 Larvagon ke jaringan/internet.
 
-- **Jalur Windows (Fase 5, belum terbukti runtime)**: setup mengunduh zip portable
+- **Jalur Windows (Fase 5, lulus tes CI)**: setup mengunduh zip portable
   resmi — Nginx 1.26.3 (nginx.org, ±2,0 MB), Apache 2.4.72 Apache Lounge VS18
   (±14,8 MB, butuh Microsoft Visual C++ Redistributable VS2017-2026 di mesin user),
   PHP 8.4.29 + 8.3.38 NTS x64 (php.net, ±35/34 MB; PHP-FPM tidak ada di Windows,
   jadi `php-cgi.exe` jalan sebagai server FastCGI 127.0.0.1:9084/9083),
   MariaDB 11.8.9 winx64 (±97 MB), Node/Bun/Composer versi sama — total unduhan
-  Windows ±283 MB, checksum SHA256 diverifikasi. URL + struktur arsip diverifikasi
+  Windows Full ±270 MB (Lite ±141 MB), checksum SHA256 diverifikasi. URL + struktur arsip diverifikasi
   dengan mengunduhnya beneran di lab 2026-12-20. File hosts Windows butuh
   **Jalankan sebagai Administrator**; tanpa itu Larvagon tetap jalan dan project
   dibuka dari tombol Buka di UI (pesan jujur di log). Terminal Windows memakai
@@ -90,18 +92,34 @@ Larvagon ke jaringan/internet.
   screenshot + log sebagai artifact; tes gagal keras bila tidak menjawab.
 
 Belum / batas jujur:
-- **Runtime Windows BELUM terbukti** sampai tes otomatis CI Fase 5 pertama hijau.
-  Installer Windows `.exe`/`.msi` sudah terbangun bertanda tangan di CI
-  (run 2026-12-18/19), tapi install + jalan di Windows beneran belum pernah.
-  Risiko spesifik yang baru ketahuan di CI: perilaku php-cgi FastCGI
-  (konkurensi/SCRIPT_FILENAME di Apache), inisialisasi MariaDB Windows,
-  kebutuhan VC++ Redistributable Apache Lounge, izin admin file hosts.
+- **Windows fisik user belum dites**: bukti saat ini tes otomatis CI
+  (install silent, setup, Start All, curl Nginx+Apache+HTTPS lulus).
+  Di mesin user masih mungkin perlu VC++ Redistributable dan izin admin
+  untuk file hosts.
 - macOS belakangan. Pemasangan CA ke trust store masih manual (tombol unduh disediakan).
 - Kunci privat signing updater ada di lab Rizqi (mode 600, TIDAK di repo) — wajib
   dibackup; hilang = update tidak bisa ditandatangani lagi (seperti keystore IDDM).
 - Restore backup database dari UI belum ada (file .sql bisa diimpor manual)
-- Template Quick App lain (Symfony, Next.js, dll) belum ada; yang tampil hanya yang terbukti jalan
-- Quick Add versi PHP lain dari UI belum ada (versi baru dipasang manual ke `bin/php/<versi>/`)
+- Template Quick App lain (Symfony dll) belum ada; yang tampil hanya yang terbukti jalan
+- Quick Add versi PHP selain 8.4/8.3 belum ada
+
+## Instalasi
+
+Belum ada release publik; bagian ini berlaku setelah rilis pertama.
+
+**Windows:** unduh `Larvagon-Lite_...-setup.exe` (ringan, pilih komponen)
+atau `Larvagon-Full_...-setup.exe` (lengkap) dari GitHub Releases, jalankan,
+buka Larvagon, selesaikan setup pertama (unduhan komponen terverifikasi
+checksum), lalu Start All. Mungkin perlu Microsoft Visual C++
+Redistributable dan izin Administrator sekali untuk domain `*.test`.
+
+**Linux turunan Debian:** unduh `.deb` Lite/Full dari GitHub Releases,
+`sudo apt install ./Larvagon-*.deb`, buka Larvagon, setup pertama, Start All.
+AppImage juga disediakan.
+
+**Tema:** UI terang/gelap/ikut sistem, toggle di aplikasi, pilihan tersimpan.
+
+**Lisensi:** MIT, lihat `LICENSE`.
 
 ## Struktur portable
 
@@ -175,3 +193,29 @@ rilis beneran perlu closure dependensi penuh.
 - Catatan rilis: saat tag `v*`, draft release dibuat dari job Lite saja
   supaya nama aset dua flavor tidak tabrakan; aset Full diambil dari
   artifact run dan diunggah manual ke release yang sama.
+
+## MCP server (AI agent)
+
+`mcp.js` adalah MCP server bawaan: AI agent (Claude Code, Cursor, dll) bisa
+mengendalikan Larvagon lewat tools `larvagon_status`, `larvagon_list_projects`,
+`larvagon_start_all`, `larvagon_stop_all`, `larvagon_logs`,
+`larvagon_quick_app`, `larvagon_components`,
+`larvagon_component_install`/`remove`. Transport stdio JSON-RPC, tanpa
+dependency; core Larvagon harus menyala (buka aplikasi, atau `node server.js`).
+
+Contoh config (Claude Code `.mcp.json` / Cursor `mcp.json`), sesuaikan path:
+
+```json
+{
+  "mcpServers": {
+    "larvagon": {
+      "command": "node",
+      "args": ["/path/ke/larvagon/mcp.js"]
+    }
+  }
+}
+```
+
+Di instalasi desktop, `mcp.js` ikut terbawa di folder resource aplikasi;
+arahkan `args` ke file itu. Alamat core bisa dioverride lewat env
+`LARVAGON_URL` (default `http://127.0.0.1:3790`).

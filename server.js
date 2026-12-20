@@ -782,6 +782,7 @@ const TEMPLATES = [
   { id:'wordpress', name:'WordPress', stack:'PHP · MariaDB', desc:'WordPress terbaru, wp-config terisi database Larvagon.' },
   { id:'laravel', name:'Laravel', stack:'PHP · Composer', desc:'composer create-project laravel/laravel, database MariaDB.' },
   { id:'node', name:'Node.js', stack:'Node · Bun siap', desc:'Server Node kecil di port sendiri, langsung jalan.' },
+  { id:'nextjs', name:'Next.js', stack:'Next.js · React', desc:'App Router minimal, npm install otomatis, dev server di port sendiri.' },
 ];
 function phpIndex(name, db) {
   return `<?php
@@ -817,11 +818,11 @@ async function quickCreate(name, template, server) {
   const srv = server === 'apache' ? 'apache' : 'nginx';
   // template butuh komponennya terpasang (Quick Add di Pengaturan)
   const compOk = id => !setupMod || (setupMod.components().find(c=>c.id===id)||{}).ok;
-  if (template === 'node' && !compOk('node'))
+  if ((template === 'node' || template === 'nextjs') && !compOk('node'))
     return { ok:false, msg:'Node.js belum terpasang — pasang lewat Pengaturan > Quick Add dulu.' };
   if (template === 'laravel' && !compOk('composer'))
     return { ok:false, msg:'Composer belum terpasang — pasang lewat Pengaturan > Quick Add dulu.' };
-  if (template !== 'node' && !svcInstalled('php'))
+  if (template !== 'node' && template !== 'nextjs' && !svcInstalled('php'))
     return { ok:false, msg:'PHP belum terpasang — pasang lewat Pengaturan > Quick Add dulu.' };
   const db = name.replace(/-/g,'_');
   log('quickapp', `membuat project ${name} dari template ${template}...`);
@@ -914,6 +915,58 @@ http.createServer((req,res) => {
 `);
       fs.writeFileSync(path.join(dir,'larvagon.json'), JSON.stringify(
         { name, domain:name+'.test', server:'node', stack:'Node.js', type:'node', port },null,2)+'\n');
+    } else if (template === 'nextjs') {
+      const used = new Set(projects().map(p=>p.port).filter(Boolean));
+      let port = 3100; while (used.has(port) || await portOpen(port)) port++;
+      fs.mkdirSync(path.join(dir,'app'),{recursive:true});
+      fs.writeFileSync(path.join(dir,'package.json'), JSON.stringify(
+        { name, version:'1.0.0', private:true,
+          scripts:{ dev:'next dev', build:'next build', start:'node server.js' } },null,2)+'\n');
+      fs.writeFileSync(path.join(dir,'next.config.mjs'), 'export default {};\n');
+      fs.writeFileSync(path.join(dir,'app/layout.js'),
+`export const metadata = { title: '${name} — Larvagon' };
+export default function RootLayout({ children }) {
+  return (<html lang="id"><body style={{fontFamily:'system-ui,sans-serif',background:'#f4f8f5',color:'#16241b',margin:0}}>{children}</body></html>);
+}
+`);
+      fs.writeFileSync(path.join(dir,'app/page.js'),
+`export default function Page() {
+  return (<main style={{display:'grid',placeItems:'center',minHeight:'100vh'}}>
+    <div style={{background:'#fff',border:'1px solid #e0eae2',borderRadius:18,padding:'28px 32px'}}>
+      <h1 style={{margin:'0 0 6px'}}>Project <span style={{color:'#15803d'}}>${name}</span> jalan!</h1>
+      <p>Next.js App Router di port <code>${port}</code> (Larvagon Quick App)</p>
+    </div></main>);
+}
+`);
+      fs.writeFileSync(path.join(dir,'server.js'),
+`const { createServer } = require('http');
+const { parse } = require('url');
+const next = require('next');
+const port = parseInt(process.env.PORT || '${port}', 10);
+const app = next({ dev: process.env.NODE_ENV !== 'production' });
+const handle = app.getRequestHandler();
+app.prepare().then(() => {
+  createServer((req, res) => handle(req, res, parse(req.url, true)))
+    .listen(port, '127.0.0.1', () => console.log('${name} (Next.js) jalan di http://127.0.0.1:' + port));
+});
+`);
+      // npm install next+react pakai Node portable Larvagon (registry npm)
+      const npmCli = WIN ? path.join(ROOT,'bin/node/node_modules/npm/bin/npm-cli.js')
+                         : path.join(ROOT,'bin/node/lib/node_modules/npm/bin/npm-cli.js');
+      const out = await new Promise((res,rej) => {
+        const c = spawn(NODE_EXE, [npmCli,'install','--no-audit','--no-fund','next','react','react-dom'],
+          { cwd: dir, env: larvagonEnv(), windowsHide:true });
+        let o=''; c.stdout.on('data',d=>o+=d); c.stderr.on('data',d=>o+=d);
+        const t = setTimeout(()=>{ killTree(c); rej(new Error('npm install Next.js lewat 10 menit')); }, 600000);
+        c.on('error',e=>{clearTimeout(t);rej(e);});
+        c.on('close',code=>{clearTimeout(t);
+          fs.mkdirSync(path.join(ROOT,'logs'),{recursive:true});
+          fs.writeFileSync(path.join(ROOT,'logs',`quickapp-${name}.log`), o);
+          code===0?res(o):rej(new Error(o.slice(-800)));});
+      });
+      log('quickapp', 'npm install Next.js selesai: ' + out.split('\n').filter(Boolean).slice(-2).join(' | '));
+      fs.writeFileSync(path.join(dir,'larvagon.json'), JSON.stringify(
+        { name, domain:name+'.test', server:'node', stack:'Next.js · React', type:'node', port },null,2)+'\n');
     }
   } catch (e) {
     log('quickapp', 'gagal membuat '+name+': '+(e.message||e));
@@ -925,13 +978,13 @@ http.createServer((req,res) => {
     await ensureCerts();
     if (SETTINGS.hostsSync) await syncHosts();
     genConfigs();
-    if (children.mariadb && template!=='node') { try { await seedDatabases(); } catch(e) { log('quickapp','seed DB gagal: '+(e.message||e)); } }
+    if (children.mariadb && template!=='node' && template!=='nextjs') { try { await seedDatabases(); } catch(e) { log('quickapp','seed DB gagal: '+(e.message||e)); } }
     await ensureFpmForProjects();
     await restartWebIfRunning();
     if (template==='laravel' && children.mariadb) {
       try { await runTerminal(name, 'php artisan migrate --force'); } catch {}
     }
-    if (template==='node') { startNodeApp(name); await sleep(800); }
+    if (template==='node' || template==='nextjs') { startNodeApp(name); await sleep(template==='nextjs'?4000:800); }
   } catch (e) { log('quickapp','sinkronisasi sesudah buat gagal: '+(e.message||e)); }
   lastProjSig = projects().map(p=>p.folder+':'+p.domain+':'+p.server+':'+(p.php||'')+':'+p.type).join('|');
   const proj = projects().find(p=>p.folder===name);
