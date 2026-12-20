@@ -279,7 +279,7 @@ jobs:
           name: larvagon-tes-windows
           path: test-out/**
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
 
       # Build manual (tanpa tag) tidak meng-upload apa pun lewat
       # tauri-action, jadi installer + .sig disimpan sebagai artifact
@@ -300,4 +300,4 @@ jobs:
             desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.sig
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
