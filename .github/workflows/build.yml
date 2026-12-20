@@ -12,6 +12,9 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -75,6 +78,7 @@ jobs:
         env:
           # Kunci signing updater: simpan sebagai secret repo, JANGAN commit.
           # Kunci privat dibuat di lab Rizqi (backup wajib, seperti keystore IDDM).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
