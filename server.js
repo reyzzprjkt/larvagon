@@ -75,6 +75,7 @@ function log(svc, msg) {
 const SETTINGS_FILE = path.join(ROOT,'config/settings.json');
 let SETTINGS = { hostsSync:true, https:true, phpVersion:'8.4' };
 try { SETTINGS = { ...SETTINGS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE,'utf8')) }; } catch {}
+function writeAtomic(file, data) { const tmp = file + '.tmp'; fs.writeFileSync(tmp, data); fs.renameSync(tmp, file); }
 function saveSettings() { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS,null,2)+'\n'); }
 const HOSTS_BEGIN = '# >>> Larvagon (jangan edit manual) >>>';
 const HOSTS_END = '# <<< Larvagon <<<';
@@ -238,7 +239,7 @@ function genConfigs() {
           ? 'zend_extension=php_opcache.dll\nopcache.enable_cli=0\n' : '')
       : (fs.existsSync(path.join(pv.extDir,'opcache.so'))
           ? 'zend_extension=opcache.so\nopcache.enable_cli=0\n' : '');
-    fs.writeFileSync(path.join(ROOT,`config/php-${v}.ini`),
+    writeAtomic(path.join(ROOT,`config/php-${v}.ini`),
 `extension_dir=${fwd(pv.extDir)}
 ${extLines}
 ${opcache}date.timezone=Asia/Jakarta
@@ -248,7 +249,7 @@ upload_max_filesize=64M
 post_max_size=64M
 ${WIN ? 'cgi.fix_pathinfo=1\n' : ''}`);
     if (WIN) continue; // Windows: php-cgi FastCGI, tidak ada config FPM
-    fs.writeFileSync(path.join(ROOT,`config/php-fpm-${v}.conf`),
+    writeAtomic(path.join(ROOT,`config/php-fpm-${v}.conf`),
 `[global]
 pid = ${ROOT}/run/php-fpm-${v}.pid
 error_log = ${ROOT}/logs/php-fpm-${v}.log
@@ -293,10 +294,10 @@ ${SETTINGS.https ? `  listen 127.0.0.1:${P.nginxHttps} ssl;
     fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
   }
 }`).join('\n');
-  fs.writeFileSync(path.join(ROOT,'config/vhosts-nginx.conf'), nv + '\n');
+  writeAtomic(path.join(ROOT,'config/vhosts-nginx.conf'), nv + '\n');
   const mimeTypes = WIN ? fwd(path.join(NGINX_DIR,'conf/mime.types'))
                         : fwd(path.join(APT,'etc/nginx/mime.types'));
-  fs.writeFileSync(path.join(ROOT,'config/nginx.conf'),
+  writeAtomic(path.join(ROOT,'config/nginx.conf'),
 `worker_processes 1;
 pid "${R}/run/nginx.pid";
 error_log "${R}/logs/nginx-error.log";
@@ -363,7 +364,7 @@ ${handler}
 </VirtualHost>` : '');
   }).join('\n');
   const apacheMime = WIN ? fwd(path.join(APACHE_DIR,'conf/mime.types')) : fwd(path.join(APT,'etc/mime.types'));
-  fs.writeFileSync(path.join(ROOT,'config/apache.conf'),
+  writeAtomic(path.join(ROOT,'config/apache.conf'),
 `ServerRoot "${R}"
 ServerName localhost
 PidFile "${R}/run/apache.pid"
