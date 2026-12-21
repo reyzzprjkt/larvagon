@@ -5,6 +5,10 @@
 Aplikasi server lokal open source ala Laragon, target fitur selengkap Laragon tapi lebih ringan.
 Windows + Linux turunan Debian dulu, macOS belakangan.
 
+📖 **Dokumentasi:** [docs/](docs/README.md) — instalasi, Quick App, komponen,
+HTTPS & hosts, MCP, troubleshooting. Landing: https://larvagon.reyzzprjkt.my.id ·
+Unduhan: https://github.com/reyzzprjkt/larvagon/releases
+
 ## Status (Linux terbukti di lab; Windows lulus tes otomatis CI run #8, belum Windows fisik user)
 
 Yang sudah jalan nyata:
