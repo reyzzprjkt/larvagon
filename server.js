@@ -75,7 +75,17 @@ function log(svc, msg) {
 const SETTINGS_FILE = path.join(ROOT,'config/settings.json');
 let SETTINGS = { hostsSync:true, https:true, phpVersion:'8.4' };
 try { SETTINGS = { ...SETTINGS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE,'utf8')) }; } catch {}
-function writeAtomic(file, data) { const tmp = file + '.tmp'; fs.writeFileSync(tmp, data); fs.renameSync(tmp, file); }
+function writeAtomic(file, data) {
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, data);
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, file); return; }
+    catch (e) {
+      if (i >= 5) { fs.copyFileSync(tmp, file); fs.unlinkSync(tmp); return; }
+      const until = Date.now() + 100; while (Date.now() < until) {}
+    }
+  }
+}
 function saveSettings() { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS,null,2)+'\n'); }
 const HOSTS_BEGIN = '# >>> Larvagon (jangan edit manual) >>>';
 const HOSTS_END = '# <<< Larvagon <<<';
