@@ -207,7 +207,7 @@
     </nav>
     <div class="sep"></div>
     <button class="btn btn-ghost" id="themeToggle" title="Ganti tema gelap/terang">☀ Terang</button>
-    <button class="btn btn-white" disabled title="Release publik pertama belum diterbitkan">Unduh — Segera</button>
+    <a class="btn btn-white" href="#unduh">Unduh v0.6.0</a>
   </div>
 </header>
 
@@ -218,9 +218,9 @@
       <h1>Folder jadi website.<br><span class="dim">Nyala sekali klik.</span></h1>
       <p class="lede">Larvagon menjalankan Apache, Nginx, PHP multi-versi, dan MariaDB dari satu folder portable — lengkap dengan domain <b style="color:var(--text)">.test</b> dan HTTPS lokal otomatis. Tanpa install ribet, tanpa utak-atik config.</p>
       <div class="cta-row">
-        <button class="btn btn-white btn-lg" disabled title="Release publik pertama belum diterbitkan">Unduh — Segera</button>
+        <a class="btn btn-white btn-lg" href="#unduh">Unduh v0.6.0</a>
         <a class="btn btn-ghost btn-lg" href="#fitur">Lihat fitur</a>
-        <span class="cta-note">Release publik pertama lagi dimasak. Repo masih private.</span>
+        <span class="cta-note">Release publik pertama sudah terbit. Gratis, open source (MIT).</span>
       </div>
 
       <div class="hero-shot">
@@ -307,22 +307,26 @@
   <section id="status">
     <div class="wrap">
       <h2>Jujur-jujuran.<span class="dim">Statusnya apa adanya.</span></h2>
-      <p class="sec-lede">Larvagon masih dimasak menuju release publik pertama. Ini yang sudah terbukti — dan yang belum.</p>
+      <p class="sec-lede">Release publik pertama v0.6.0 sudah terbit. Ini yang sudah terbukti — dan yang belum.</p>
       <div class="status">
         <div class="srow"><div class="plat">Linux (turunan Debian)</div><span class="pill ok">Jalan</span><div class="note">Terbukti penuh di lab: install, Start All, Apache + Nginx + PHP + MariaDB, HTTPS lokal. Installer .deb + AppImage terbangun di CI.</div></div>
         <div class="srow"><div class="plat">Windows</div><span class="pill ok">Lulus CI</span><div class="note">Tes otomatis di CI lulus penuh: install senyap, setup Lite ±141 MB / Full ±270 MB, 4 service jalan, toko.test (Nginx) + blog.test (Apache) + HTTPS OK. Belum dites di Windows fisik pengguna — VC++ Redistributable mungkin perlu dipasang manual.</div></div>
         <div class="srow"><div class="plat">macOS</div><span class="pill wait">Menyusul</span><div class="note">Belum dikerjakan. Windows + Linux dulu sampai release pertama beres.</div></div>
-        <div class="srow"><div class="plat">Release publik</div><span class="pill wait">Dimasak</span><div class="note">Repo masih private. Tombol unduh aktif begitu release pertama diterbitkan — bukan sebelumnya.</div></div>
+        <div class="srow"><div class="plat">Release publik</div><span class="pill ok">v0.6.0 terbit</span><div class="note">Repo publik, CI 4/4 hijau. Satu yang belum: AppImage edisi Full — sementara pakai AppImage Lite atau .deb Full.</div></div>
       </div>
     </div>
   </section>
 
   <div class="final" id="unduh">
     <div class="wrap">
-      <h2>Ulatnya lagi tumbuh.<span class="dim">Sebentar lagi bisa diunduh.</span></h2>
+      <h2>Ulatnya sudah keluar.<span class="dim">Unduh v0.6.0 sekarang.</span></h2>
       <div class="cta-row">
-        <button class="btn btn-white btn-lg" disabled title="Release publik pertama belum diterbitkan">Unduh — Segera</button>
-        <span class="cta-note">Windows (.exe/.msi) · Linux (.deb/.AppImage) — menyusul di release pertama.</span>
+        <a class="btn btn-white btn-lg" href="https://github.com/reyzzprjkt/larvagon/releases/download/v0.6.0/Larvagon-Lite_0.6.0_x64-setup.exe">Windows Lite (.exe · 62 MB)</a>
+        <a class="btn btn-ghost btn-lg" href="https://github.com/reyzzprjkt/larvagon/releases/download/v0.6.0/Larvagon-Lite_0.6.0_amd64.deb">Linux Lite (.deb · 81 MB)</a>
+        <a class="btn btn-ghost btn-lg" href="https://github.com/reyzzprjkt/larvagon/releases/download/v0.6.0/Larvagon-Lite_0.6.0_amd64.AppImage">Linux Lite (AppImage · 150 MB)</a>
+      </div>
+      <div class="cta-row">
+        <span class="cta-note">Edisi Full (.exe/.msi/.deb) dan semua aset ada di <a href="https://github.com/reyzzprjkt/larvagon/releases/tag/v0.6.0">halaman release</a>. AppImage Full menyusul.</span>
       </div>
     </div>
   </div>
